@@ -1,0 +1,9 @@
+/models/
+/build/
+/vendor/llama-ios/
+apps/worker-ios/*.xcodeproj
+DerivedData/
+.DS_Store
+xcuserdata/
+/build-*.log
+bench/results/*.log
