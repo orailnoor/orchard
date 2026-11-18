@@ -4,6 +4,7 @@ struct RootView: View {
     @EnvironmentObject var worker: WorkerModel
     @EnvironmentObject var api: MacAPIFinder
     @StateObject private var chat = ChatModel(baseURL: { nil })
+    @State private var showSettings = false
 
     var body: some View {
         TabView {
@@ -17,9 +18,24 @@ struct RootView: View {
                     .navigationTitle(api.macName ?? "Chat")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        if !chat.messages.isEmpty {
-                            Button { chat.clear() } label: { Image(systemName: "square.and.pencil") }
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3") }
                         }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button { chat.clear() } label: { Image(systemName: "square.and.pencil") }
+                                .disabled(chat.messages.isEmpty)
+                        }
+                    }
+                    .sheet(isPresented: $showSettings) {
+                        NavigationStack {
+                            ChatSettingsForm(settings: $chat.settings)
+                                .navigationTitle("Chat Settings")
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbar {
+                                    ToolbarItem(placement: .confirmationAction) { Button("Done") { showSettings = false } }
+                                }
+                        }
+                        .presentationDetents([.medium, .large])
                     }
             }
             .tabItem { Label("Chat", systemImage: "bubble.left.and.text.bubble.right.fill") }

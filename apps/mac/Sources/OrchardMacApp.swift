@@ -13,6 +13,7 @@ struct OrchardMacApp: App {
                 .environmentObject(app.server)
                 .environmentObject(app.library)
                 .environmentObject(app.pairing)
+                .environmentObject(app.downloads)
                 .frame(minWidth: 860, minHeight: 600)
         }
         .windowToolbarStyle(.unified(showsTitle: false))
@@ -67,6 +68,7 @@ final class AppModel: ObservableObject {
     let server = ServerController()
     let library = ModelLibrary()
     let pairing = PairingServer()
+    let downloads = DownloadManager()
     lazy var chat = ChatModel(baseURL: { [weak self] in
         self?.server.isRunning == true ? self?.server.baseURL : nil
     })
@@ -77,7 +79,27 @@ final class AppModel: ObservableObject {
     private var started = false
     private var timer: Timer?
 
-    enum Section: Hashable { case cluster, chat }
+    enum Section: Hashable { case cluster, models, chat }
+
+    /// Rough fit of a model of this size on the devices online now: how
+    /// many devices it needs (1 = Mac alone), or nil if it doesn't fit.
+    func devicesNeeded(forBytes bytes: Int64) -> Int? {
+        // Weights + ~6% for the output copy, cache and buffers on the Mac.
+        var need = Int64(Double(bytes) * 1.06) + (600 << 20)
+        need -= macBudget
+        if need <= 0 { return 1 }
+        var n = 1
+        for w in cluster.planDevices.sorted(by: { $0.budgetBytes > $1.budgetBytes }) {
+            need -= w.budgetBytes - Planner.workerOverhead
+            n += 1
+            if need <= 0 { return n }
+        }
+        return nil
+    }
+
+    var totalBudget: Int64 {
+        macBudget + cluster.planDevices.reduce(0) { $0 + $1.budgetBytes }
+    }
 
     let macName = Host.current().localizedName ?? "This Mac"
     let chip = MacInfo.chipName
@@ -103,6 +125,15 @@ final class AppModel: ObservableObject {
         DebugSnapshot.startIfRequested()
         if ProcessInfo.processInfo.environment["ORCHARD_SHOW_ADD"] != nil { showAddDevice = true }
         if ProcessInfo.processInfo.environment["ORCHARD_SHOW_CHAT"] != nil { section = .chat }
+        if ProcessInfo.processInfo.environment["ORCHARD_SHOW_MODELS"] != nil { section = .models }
+        if let spec = ProcessInfo.processInfo.environment["ORCHARD_TEST_DOWNLOAD"] {
+            let parts = spec.components(separatedBy: "|")
+            Task {
+                if let m = (try? await HuggingFace.files(in: parts[0]))?.first(where: { $0.file == parts[1] }) {
+                    downloads.start(m)
+                }
+            }
+        }
         let env = ProcessInfo.processInfo.environment
         if env["ORCHARD_AUTO_ADD"] != nil || env["ORCHARD_AUTOSTART"] != nil {
             Task {
@@ -118,6 +149,8 @@ final class AppModel: ObservableObject {
         cluster.start()
         pairing.start(cluster: cluster)
         library.refresh()
+        downloads.destination = { [weak self] in self?.library.downloadFolder ?? ModelLibrary.defaultFolder }
+        downloads.onFinished = { [weak self] in self?.library.refresh() }
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.server.isRunning, !self.server.isBusy else { return }

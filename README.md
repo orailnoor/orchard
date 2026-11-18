@@ -260,7 +260,26 @@ iOS app was dropped. Orchard aims at the devices people already carry:
     current share and bandwidth.
   - **Add Device sheet:** the Mac's QR code (scanned by the device), Nearby,
     or Address. USB-C devices connect without it.
-  - **Chat** with streaming, a collapsible thought process and tok/s.
+  - **Models screen:**
+    - **My Models:** use, show in Finder, Move to Trash. Each model has a
+      fit badge ("Runs on this Mac", "Mac + 2 devices", "Needs more
+      devices") estimated from the devices online now.
+    - **Browse:** a curated catalog of 11 GGUFs from 1 to 12 GB, with sizes
+      and SHA-256s from Hugging Face.
+    - **Hugging Face:** search any GGUF repo and pick a file.
+    - **Downloads** use URLSession with progress, speed and time left. They
+      can be paused and resumed, and resume on their own after network
+      changes (up to 20 retries). There's a disk-space check before
+      starting, and a SHA-256 check before the file goes into the models
+      folder.
+  - **Chat:**
+    - Streaming, a collapsible thought process, tok/s, Copy and Regenerate.
+    - **Chat settings** (inspector panel):
+      - System prompt with presets: Concise, Coder, Writer, Translator,
+        Tutor.
+      - A "Think before answering" switch (`enable_thinking`).
+      - Temperature, Top P, Min P, Top K, repeat penalty and max reply
+        length.
   - **Menu-bar panel:** status, split, devices, Start/Stop.
   - **Bundles one static `llama-server`** (17 MB, Metal embedded). Build it
     with `scripts/build-macos-app-server.sh`.
@@ -271,7 +290,8 @@ iOS app was dropped. Orchard aims at the devices people already carry:
     - **Scan Mac's Code** (camera) to join over Wi-Fi.
     - Stats: bandwidth, free memory, Wi-Fi and USB-C addresses, GPU.
   - **Chat tab:** talks to the Mac's API. It uses the Mac this device is
-    working for, or finds one over Bonjour.
+    working for, or finds one over Bonjour. It has the same chat settings as
+    the Mac, saved per device.
   - Keeps the screen awake, precompiled Metal kernels, status server.
 - **Shared code (`apps/shared`):** wire formats, the tiny HTTP client, and
   the chat model and view used by both apps.

@@ -261,6 +261,20 @@ final class ModelLibrary: ObservableObject {
         refresh()
     }
 
+    /// Moves a model file to the Trash (recoverable).
+    func trash(_ model: GGUFInfo) throws {
+        try FileManager.default.trashItem(at: model.url, resultingItemURL: nil)
+        if selectedPath == model.url.path { selectedPath = nil }
+        models.removeAll { $0.url == model.url }
+        if selectedPath == nil { selectedPath = models.first?.url.path }
+    }
+
+    func has(file name: String) -> Bool { models.contains { $0.url.lastPathComponent == name } }
+
+    func model(named name: String) -> GGUFInfo? { models.first { $0.url.lastPathComponent == name } }
+
+    var downloadFolder: URL { folders.first ?? Self.defaultFolder }
+
     func reveal() {
         NSWorkspace.shared.activateFileViewerSelecting([selected?.url ?? folders[0]])
     }

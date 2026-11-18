@@ -11,7 +11,9 @@ enum DebugSnapshot {
             for (i, w) in NSApp.windows.enumerated() where w.isVisible {
                 guard let view = w.contentView?.superview ?? w.contentView,
                       let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
-                view.cacheDisplay(in: view.bounds, to: rep)
+                w.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                }
                 let name = w.title.isEmpty ? "window\(i)" : w.title
                 try? rep.representation(using: .png, properties: [:])?
                     .write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))

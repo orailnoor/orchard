@@ -12,6 +12,7 @@ struct MainWindow: View {
         } detail: {
             switch app.section {
             case .cluster: ClusterView()
+            case .models: ModelsView()
             case .chat: ChatScreen()
             }
         }
@@ -47,6 +48,7 @@ private struct Sidebar: View {
     var body: some View {
         List(selection: Binding(get: { app.section }, set: { if let s = $0 { app.section = s } })) {
             Label("Cluster", systemImage: "square.stack.3d.up").tag(AppModel.Section.cluster)
+            ModelsSidebarLabel().tag(AppModel.Section.models)
             Label("Chat", systemImage: "bubble.left.and.text.bubble.right").tag(AppModel.Section.chat)
 
             Section("Devices") {
@@ -181,6 +183,8 @@ struct ChatScreen: View {
 private struct ChatScreenBody: View {
     @EnvironmentObject var server: ServerController
     @ObservedObject var chat: ChatModel
+    @AppStorage("orchard.showChatSettings") private var showSettings = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ChatView(model: chat, isAvailable: server.isRunning,
@@ -191,11 +195,27 @@ private struct ChatScreenBody: View {
                      return "\(m.name) on \(n) device\(n == 1 ? "" : "s"). Nothing leaves your network."
                  })
             .navigationTitle("Chat")
+            .navigationSubtitle(chat.settings.systemPrompt.isEmpty ? "" : (PromptPreset.all.first { $0.prompt == chat.settings.systemPrompt }?.name ?? "Custom instructions"))
+            .inspector(isPresented: $showSettings) {
+                ChatSettingsForm(settings: $chat.settings)
+                    .environment(\.colorScheme, scheme)
+                    .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
+            }
             .toolbar {
-                ToolbarItem {
+                ToolbarItemGroup {
                     Button { chat.clear() } label: { Label("New Chat", systemImage: "square.and.pencil") }
                         .disabled(chat.messages.isEmpty)
+                    Button { showSettings.toggle() } label: { Label("Chat Settings", systemImage: "slider.horizontal.3") }
+                        .help("System prompt, temperature and more")
                 }
             }
+    }
+}
+
+private struct ModelsSidebarLabel: View {
+    @EnvironmentObject var downloads: DownloadManager
+    var body: some View {
+        Label("Models", systemImage: "shippingbox")
+            .badge(downloads.active.count)
     }
 }

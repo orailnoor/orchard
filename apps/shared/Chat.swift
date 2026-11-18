@@ -20,6 +20,9 @@ final class ChatModel: ObservableObject {
     @Published var draft = ""
     @Published private(set) var isStreaming = false
     @Published var lastTokensPerSecond: Double?
+    @Published var settings = ChatSettings.load() {
+        didSet { settings.save() }
+    }
 
     /// Where to send requests; nil = no server reachable yet.
     var baseURL: @MainActor () -> URL?
@@ -31,15 +34,30 @@ final class ChatModel: ObservableObject {
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isStreaming, let base = baseURL() else { return }
+        guard !text.isEmpty, !isStreaming, baseURL() != nil else { return }
         draft = ""
         messages.append(ChatMessage(role: .user, text: text))
+        reply()
+    }
+
+    /// Answers the last user message again (drops the previous reply).
+    func regenerate() {
+        guard !isStreaming, baseURL() != nil else { return }
+        if messages.last?.role == .assistant { messages.removeLast() }
+        guard messages.last?.role == .user else { return }
+        reply()
+    }
+
+    private func reply() {
+        guard let base = baseURL() else { return }
+        var history: [[String: String]] = []
+        let system = settings.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !system.isEmpty { history.append(["role": "system", "content": system]) }
+        history += messages.filter { !$0.failed }.map { ["role": $0.role.rawValue, "content": $0.text] }
         messages.append(ChatMessage(role: .assistant, text: ""))
-        let history = messages.dropLast().filter { !$0.failed }.map {
-            ["role": $0.role.rawValue, "content": $0.text]
-        }
         isStreaming = true
-        task = Task { await stream(base: base, history: Array(history)) }
+        let fields = settings.requestFields
+        task = Task { await stream(base: base, history: history, fields: fields) }
     }
 
     func stop() { task?.cancel() }
@@ -49,17 +67,18 @@ final class ChatModel: ObservableObject {
         messages.removeAll()
     }
 
-    private func stream(base: URL, history: [[String: String]]) async {
+    private func stream(base: URL, history: [[String: String]], fields: [String: Any]) async {
         defer { isStreaming = false }
         var req = URLRequest(url: base.appendingPathComponent("v1/chat/completions"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 600
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "messages": history, "stream": true,
             "stream_options": ["include_usage": true],
             "timings_per_token": false,
         ]
+        body.merge(fields) { _, new in new }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let started = Date()
         var firstToken: Date?
@@ -168,7 +187,9 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(model.messages) { msg in
-                        MessageRow(message: msg, streaming: model.isStreaming && msg.id == model.messages.last?.id)
+                        let isLast = msg.id == model.messages.last?.id
+                        MessageRow(message: msg, streaming: model.isStreaming && isLast,
+                                   onRegenerate: isLast && msg.role == .assistant && !model.isStreaming ? { model.regenerate() } : nil)
                             .id(msg.id)
                     }
                     Color.clear.frame(height: 1).id("bottom")
@@ -224,7 +245,9 @@ struct ChatView: View {
 private struct MessageRow: View {
     let message: ChatMessage
     let streaming: Bool
+    var onRegenerate: (() -> Void)?
     @State private var showReasoning = false
+    @State private var copied = false
 
     var body: some View {
         if message.role == .user {
@@ -232,6 +255,7 @@ private struct MessageRow: View {
                 Spacer(minLength: 60)
                 Text(message.text)
                     .textSelection(.enabled)
+                    .contextMenu { Button("Copy") { Clipboard.copy(message.text) } }
                     .padding(.vertical, 10)
                     .padding(.horizontal, 14)
                     .foregroundStyle(.white)
@@ -260,14 +284,33 @@ private struct MessageRow: View {
                         .foregroundStyle(message.failed ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                         .lineSpacing(3)
                 }
-                if let stats = message.stats {
-                    Label(stats, systemImage: "speedometer")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
+                if !streaming && !message.text.isEmpty {
+                    HStack(spacing: 14) {
+                        Button {
+                            Clipboard.copy(message.text)
+                            copied = true
+                            Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                        } label: {
+                            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        }
+                        if let onRegenerate {
+                            Button(action: onRegenerate) { Label("Regenerate", systemImage: "arrow.clockwise") }
+                        }
+                        if let stats = message.stats {
+                            Label(stats, systemImage: "speedometer").monospacedDigit()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contextMenu {
+                Button("Copy") { Clipboard.copy(message.text) }
+                if let onRegenerate { Button("Regenerate", action: onRegenerate) }
+            }
         }
     }
 
