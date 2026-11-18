@@ -157,14 +157,21 @@ iOS app was dropped. Orchard aims at the devices people already carry:
   bandwidth, connected master).
 - **Workers advertise themselves over Bonjour** as `_orchard._tcp`, on the
   status port, with `id`, `kind` and `rpc` in the TXT record.
-- **The Mac app has three ways to add a device**, the same as PrivateLM's
-  phone cluster:
-  - **Nearby:** found automatically with `NWBrowser`, over Wi-Fi and USB-C.
-  - **Scan Code:** the worker shows a QR code
-    (`orchard://worker?id=…&wifi=…&usb=…`), which the Mac reads with its
-    camera (built-in, external or Continuity Camera) using Vision.
-  - **Address:** type the IP. Useful on hotspots and networks that block
-    Bonjour.
+- **Adding devices:**
+  - **USB-C connects by itself.** A device that the Mac reaches over its
+    USB-C link (169.254.x.x) is added as soon as it's plugged in, because
+    plugging it in is the intent. A device you remove stays removed until it
+    scans the code.
+  - **Over Wi-Fi, the device scans the Mac's code.** Add Device on the Mac
+    shows a QR code
+    (`orchard://pair?name=…&hosts=<Mac IPs>&port=50054&token=<one-time>`). On
+    the iPhone or iPad, **Scan Mac's Code** opens the camera. The device then
+    POSTs its status to every address in the code at once, and the first to
+    answer wins. The Mac checks the token, and that it can reach the device
+    itself, before adding it. A new token is made each time the sheet opens.
+  - **Nearby** (Bonjour) and **Address** remain as fallbacks.
+  - The Mac's status polls tell the device which Mac added it, so the device
+    shows "Connected to <Mac>".
 - **Added devices are remembered by id.** If a device's IP changes, Bonjour
   finds it again.
 - **The Mac also advertises its API** as `_orchard-api._tcp`, so the iOS app's
@@ -179,11 +186,14 @@ iOS app was dropped. Orchard aims at the devices people already carry:
   address first and then Wi-Fi, and uses whichever answers. The card shows
   the link and its round-trip time. Plug a device in and the next Start uses
   USB-C.
-- **A worker serves one master at a time.** If the Mac's `llama-server` is
-  killed without closing its connection, the worker can stay stuck on the
-  dead connection, still holding its layers, until the app is restarted. The
-  Mac app now stops its server on SIGTERM and kills a leftover server on
-  launch. A timeout on the worker side is still to do.
+- **A worker serves one master at a time.** If the master dies:
+  - The worker drops the connection within ~3 s when the Mac closes it (for
+    example `kill -9` of `llama-server`; tested).
+  - For silent drops (cable pulled, Mac asleep), the worker turns on TCP
+    keepalive for the master's connection (5 s idle, 3 probes 2 s apart), so
+    a dead master is dropped in about 11 s.
+  - The Mac app stops its server on SIGTERM, and on launch it kills a server
+    left behind by a crash.
 
 ### Speed
 
@@ -191,17 +201,19 @@ iOS app was dropped. Orchard aims at the devices people already carry:
   - It reads the GGUF header for the exact bytes of each layer, the output
     layer, the vocabulary size and the attention shape. It sizes the KV cache
     per layer, accounting for Gemma's sliding window and the q8_0 cache.
-  - The Mac gets as many layers as fit after its output copy and compute
-    buffers. Workers then take the rest: USB-C before Wi-Fi, then faster
-    memory first. Each device gets only as many layers as its budget allows.
-  - Devices that aren't needed stay out of the pipeline, because each one
-    adds a fixed cost per token.
+  - It picks the fewest devices that hold the model: the Mac alone if it
+    fits, else the Mac plus workers in order (USB-C before Wi-Fi, then faster
+    memory first). Each extra device adds a fixed cost per token.
+  - The Mac keeps the output layer, plus its compute buffers.
+  - Within that set, every device fills the same fraction of its budget. That
+    leaves headroom on the 8 GB Mac instead of filling it to the brim.
   - **Budgets:**
     - Mac: 78% of Metal's working set.
     - Workers: 85% of min(Metal working set, available memory) − 250 MB.
   - Measured: for an 8B model split between Mac and iPad over USB-C, the
     ratio barely matters. iPad 9/Mac 27, 18/18, 22/14 and 27/9 all ran at
-    10.2–12 tok/s, so the fixed per-token cost dominates.
+    10.2–12 tok/s, so the fixed per-token cost dominates and sharing
+    headroom costs nothing.
 - **Speculative decoding:**
   - n-gram lookup is on by default for edit and code workloads, using
     `ngram-mod` / `ngram-simple`.
@@ -228,7 +240,8 @@ iOS app was dropped. Orchard aims at the devices people already carry:
     missing if the model doesn't fit.
   - **Device cards** show live link (USB-C/Wi-Fi + ms), memory budget, the
     current share and bandwidth.
-  - **Add Device sheet:** Nearby, Scan Code or Address.
+  - **Add Device sheet:** the Mac's QR code (scanned by the device), Nearby,
+    or Address. USB-C devices connect without it.
   - **Chat** with streaming, a collapsible thought process and tok/s.
   - **Menu-bar panel:** status, split, devices, Start/Stop.
   - **Bundles one static `llama-server`** (17 MB, Metal embedded). Build it
@@ -237,7 +250,7 @@ iOS app was dropped. Orchard aims at the devices people already carry:
   - **Share tab:**
     - A ring showing how much of the model is on this device.
     - Status ("Working for your Mac" + USB-C/Wi-Fi).
-    - A QR code for adding it from the Mac.
+    - **Scan Mac's Code** (camera) to join over Wi-Fi.
     - Stats: bandwidth, free memory, Wi-Fi and USB-C addresses, GPU.
   - **Chat tab:** talks to the Mac's API. It uses the Mac this device is
     working for, or finds one over Bonjour.

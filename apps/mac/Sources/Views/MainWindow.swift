@@ -19,7 +19,22 @@ struct MainWindow: View {
         .sheet(isPresented: $app.showAddDevice) {
             AddDeviceSheet()
                 .environmentObject(cluster)
+                .environmentObject(app.pairing)
                 .tint(Palette.orchard)
+        }
+        .overlay(alignment: .top) {
+            if let text = cluster.announcement {
+                Label(text, systemImage: "checkmark.circle.fill")
+                    .font(.callout.weight(.medium))
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 16)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.separator.opacity(0.5)))
+                    .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
+                    .foregroundStyle(Palette.orchard)
+                    .padding(.top, 14)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
     }
 }

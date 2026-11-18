@@ -7,6 +7,7 @@
 #include <pthread/qos.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -50,6 +51,16 @@ static std::string findPeer(int port) {
         if (getpeername(fd, (sockaddr *)&peer, &plen) != 0) continue;
         char ip[INET_ADDRSTRLEN] = {};
         inet_ntop(AF_INET, &((sockaddr_in *)&peer)->sin_addr, ip, sizeof(ip));
+        // TCP keepalive on the master's connection: if the Mac's server dies
+        // without closing it (crash, sleep, cable pulled), the RPC server would
+        // wait forever and refuse every new master. Probes after 5 s idle,
+        // every 2 s, give up after 3 → the connection drops in ~11 s.
+        // Normal idle gaps are fine: the Mac's TCP stack answers probes.
+        int on = 1, idle = 5, intvl = 2, cnt = 3;
+        setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+        setsockopt(fd, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof(idle));
+        setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+        setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
         return ip;
     }
     return "";

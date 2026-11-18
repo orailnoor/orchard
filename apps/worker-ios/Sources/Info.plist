@@ -23,6 +23,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Orchard scans the code on your Mac to connect to it.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Orchard lets your Mac run part of a language model on this device, and lets you chat with it, over your local network.</string>
 	<key>NSAppTransportSecurity</key>

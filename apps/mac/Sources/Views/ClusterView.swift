@@ -281,12 +281,17 @@ private struct MacCard: View {
         DeviceCardShell(highlighted: true) {
             VStack(alignment: .leading, spacing: 12) {
                 CardHeader(symbol: "laptopcomputer", color: Palette.orchard, title: app.macName, subtitle: "Master · \(app.chip)")
+                Label("This Mac", systemImage: "checkmark.seal.fill")
+                    .font(.caption.weight(.medium))
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 8)
+                    .background(.quaternary.opacity(0.6), in: Capsule())
                 Spacer(minLength: 0)
                 MemoryBar(used: share?.bytes ?? 0, total: app.macBudget, color: Palette.orchard)
                 HStack {
                     Text(share.map { "\($0.layers) layers + output" } ?? "Holds the output layer")
                     Spacer()
-                    Text("\(formatBytes(app.macBudget)) free for models")
+                    Text("\(formatBytes(app.macBudget)) free")
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -309,19 +314,16 @@ private struct WorkerCard: View {
         let color = Palette.color(for: device.id, in: cluster.devices)
         DeviceCardShell(highlighted: share != nil && server.isRunning) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    CardHeader(symbol: Palette.symbol(for: device.kind), color: st?.isOnline == true ? color : .secondary,
-                               title: device.name, subtitle: st?.status.map { String(format: "%@ · %.0f GB/s", $0.kind, $0.bandwidthGBs) } ?? device.kind)
-                    Spacer()
-                    LinkPill(state: st)
-                }
+                CardHeader(symbol: Palette.symbol(for: device.kind), color: st?.isOnline == true ? color : .secondary,
+                           title: device.name, subtitle: st?.status.map { String(format: "%.0f GB/s memory", $0.bandwidthGBs) } ?? device.kind)
+                LinkPill(state: st)
                 Spacer(minLength: 0)
                 if let status = st?.status, st?.isOnline == true {
                     MemoryBar(used: usedBytes(status), total: Int64(status.budgetMB) << 20, color: color)
                     HStack {
                         Text(caption(status))
                         Spacer()
-                        Text("\(formatBytes(Int64(status.budgetMB) << 20)) free for models")
+                        Text("\(formatBytes(Int64(status.budgetMB) << 20)) free")
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -347,7 +349,7 @@ private struct WorkerCard: View {
     private func caption(_ s: WorkerStatus) -> String {
         if s.peer != nil { return "Running \(share?.layers ?? 0) layers" }
         if let share { return "Will hold \(share.layers) layers" }
-        return "Not needed for this model"
+        return "Not needed"
     }
 }
 

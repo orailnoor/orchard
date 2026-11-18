@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct OrchardMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var app = AppModel()
+    @StateObject private var app = AppModel.shared
 
     var body: some Scene {
         Window("Orchard", id: "main") {
@@ -12,8 +12,8 @@ struct OrchardMacApp: App {
                 .environmentObject(app.cluster)
                 .environmentObject(app.server)
                 .environmentObject(app.library)
+                .environmentObject(app.pairing)
                 .frame(minWidth: 860, minHeight: 600)
-                .onAppear { app.start(); delegate.app = app }
         }
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
@@ -38,6 +38,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var sigterm: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Discovery, pairing and USB-C auto-connect run even when only the
+        // menu-bar item is open (no window).
+        MainActor.assumeIsolated {
+            app = AppModel.shared
+            AppModel.shared.start()
+        }
         // `kill`/logout send SIGTERM: quit normally so the server stops too.
         signal(SIGTERM, SIG_IGN)
         let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
@@ -55,9 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// Ties the pieces together and computes the live plan.
 @MainActor
 final class AppModel: ObservableObject {
+    static let shared = AppModel()
+
     let cluster = ClusterStore()
     let server = ServerController()
     let library = ModelLibrary()
+    let pairing = PairingServer()
     lazy var chat = ChatModel(baseURL: { [weak self] in
         self?.server.isRunning == true ? self?.server.baseURL : nil
     })
@@ -107,6 +116,7 @@ final class AppModel: ObservableObject {
         }
         #endif
         cluster.start()
+        pairing.start(cluster: cluster)
         library.refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in

@@ -1,4 +1,3 @@
-import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 struct RootView: View {
@@ -126,10 +125,11 @@ private struct ShareRing: View {
         ZStack {
             Circle().stroke(.quaternary, lineWidth: 12)
             Circle()
-                .trim(from: 0, to: max(0.001, fraction))
+                .trim(from: 0, to: fraction)
                 .stroke(AngularGradient(colors: [.orchard.opacity(0.6), .orchard, .mint], center: .center),
                         style: StrokeStyle(lineWidth: 12, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+                .opacity(fraction > 0 ? 1 : 0)
             if active && fraction == 0 {
                 Circle()
                     .trim(from: 0, to: 0.18)
@@ -165,13 +165,14 @@ private struct StatusPill: View {
     private var isUSB: Bool { worker.peer?.hasPrefix("169.254.") == true }
     private var color: Color {
         if worker.error != nil { return .red }
-        if worker.peer != nil { return .orchard }
+        if worker.peer != nil || worker.isAddedToMac { return .orchard }
         return worker.running ? .orange : .gray
     }
     private var text: String {
         if let e = worker.error { return e }
-        if worker.peer != nil { return "Working for your Mac" }
-        return worker.running ? "Waiting for your Mac" : "Starting…"
+        if worker.peer != nil { return "Working for \(worker.pairedMac ?? "your Mac")" }
+        if let mac = worker.pairedMac, worker.isAddedToMac { return "Connected to \(mac)" }
+        return worker.running ? "Not connected yet" : "Starting…"
     }
 }
 
@@ -188,32 +189,43 @@ struct LinkBadge: View {
 
 private struct PairCard: View {
     @EnvironmentObject var worker: WorkerModel
+    @State private var scanning = false
 
     var body: some View {
         VStack(spacing: 16) {
-            VStack(spacing: 4) {
-                Text("Add to your Mac")
+            Image(systemName: "qrcode.viewfinder")
+                .font(.system(size: 38, weight: .light))
+                .foregroundStyle(Color.orchard)
+            VStack(spacing: 6) {
+                Text(worker.isAddedToMac ? "Connect to another Mac" : "Connect to your Mac")
                     .font(.headline)
-                Text("In Orchard on your Mac, choose Add Device. This \(worker.kind) shows up under Nearby, or scan this code with the Mac's camera.")
+                Text("On your Mac, open Orchard and choose **Add Device**, then scan the code it shows.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            if worker.wifiIP != nil || worker.usbIP != nil {
-                QRCodeImage(text: worker.code.url.absoluteString)
-                    .frame(width: 190, height: 190)
-                    .padding(14)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
-            } else {
-                Label("Join the same Wi-Fi as your Mac, or plug in with USB-C.", systemImage: "wifi.exclamationmark")
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
+            Button {
+                scanning = true
+            } label: {
+                Label("Scan Mac's Code", systemImage: "camera.viewfinder")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: 320)
+                    .padding(.vertical, 6)
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .buttonBorderShape(.capsule)
+
+            Label("Plugged into the Mac with USB-C? It connects by itself.", systemImage: "cable.connector")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(22)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .fullScreenCover(isPresented: $scanning) {
+            PairScannerSheet().environmentObject(worker)
+        }
     }
 }
 
@@ -251,25 +263,6 @@ private struct Stat: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-}
-
-struct QRCodeImage: View {
-    var text: String
-
-    var body: some View {
-        if let image = Self.make(text) {
-            Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
-        }
-    }
-
-    static func make(_ text: String) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(text.utf8)
-        filter.correctionLevel = "M"
-        guard let out = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
-              let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
-        return UIImage(cgImage: cg)
     }
 }
 

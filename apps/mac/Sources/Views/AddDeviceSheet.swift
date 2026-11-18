@@ -2,10 +2,12 @@ import SwiftUI
 
 struct AddDeviceSheet: View {
     @EnvironmentObject var cluster: ClusterStore
+    @EnvironmentObject var pairing: PairingServer
     @Environment(\.dismiss) private var dismiss
 
-    enum Mode: String, CaseIterable { case nearby = "Nearby", scan = "Scan Code", address = "Address" }
-    @State private var mode: Mode = .nearby
+    enum Mode: String, CaseIterable { case code = "Scan with Device", nearby = "Nearby", address = "Address" }
+    @State private var mode: Mode = .code
+    @State private var knownIDs: Set<String> = []
     @State private var error: String?
     @State private var busyID: String?
     @State private var address = ""
@@ -15,7 +17,7 @@ struct AddDeviceSheet: View {
         VStack(spacing: 0) {
             VStack(spacing: 6) {
                 Text("Add a device").font(.title2.weight(.semibold))
-                Text("Open Orchard on your iPhone or iPad. Keep it on this Mac's Wi-Fi, or plug it in with USB-C for the fastest link.")
+                Text("Plug an iPhone or iPad in with USB-C and it connects by itself. Over Wi-Fi, scan this Mac's code from Orchard on the device.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -25,7 +27,7 @@ struct AddDeviceSheet: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 320)
+                .frame(width: 380)
                 .padding(.top, 12)
             }
             .padding(.top, 26)
@@ -33,8 +35,8 @@ struct AddDeviceSheet: View {
 
             Group {
                 switch mode {
+                case .code: codeView
                 case .nearby: nearbyList
-                case .scan: scanner
                 case .address: addressForm
                 }
             }
@@ -63,9 +65,17 @@ struct AddDeviceSheet: View {
             }
             .padding(20)
         }
-        .frame(width: 540)
+        .frame(width: 580)
         .animation(.smooth, value: error)
         .animation(.smooth, value: added)
+        .onAppear { knownIDs = Set(cluster.devices.map(\.id)) }
+        .onChange(of: cluster.devices.map(\.id)) { _, ids in
+            // A device that just paired (scanned the code or plugged in).
+            if let new = cluster.devices.first(where: { !knownIDs.contains($0.id) }) {
+                report(nil, name: new.name)
+            }
+            knownIDs = Set(ids)
+        }
     }
 
     // MARK: Nearby
@@ -103,45 +113,46 @@ struct AddDeviceSheet: View {
         }
     }
 
-    // MARK: Scan
+    // MARK: Code
 
-    private var scanner: some View {
-        VStack(spacing: 12) {
-            QRScannerView { code in
-                guard busyID == nil else { return }
-                guard let c = WorkerCode(string: code) else {
-                    error = "That code isn't from Orchard."
-                    return
-                }
-                guard !cluster.isAdded(c.id) else {
-                    report(nil, name: c.name)
-                    return
-                }
-                busyID = c.id
-                Task {
-                    let err = await cluster.add(code: c)
-                    busyID = nil
-                    report(err, name: c.name)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(alignment: .center) {
+    private var codeView: some View {
+        HStack(spacing: 28) {
+            ZStack {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(.white.opacity(0.9), lineWidth: 3)
-                    .frame(width: 180, height: 180)
-                    .shadow(radius: 6)
-            }
-            .overlay(alignment: .bottom) {
-                if busyID != nil {
-                    Label("Connecting…", systemImage: "antenna.radiowaves.left.and.right")
-                        .padding(8)
-                        .background(.regularMaterial, in: Capsule())
-                        .padding(10)
+                    .fill(.white)
+                    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+                if let img = pairing.qrImage {
+                    Image(nsImage: img)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(16)
+                } else {
+                    ProgressView()
                 }
             }
-            Text("Hold the code shown in Orchard on your iPhone or iPad up to the Mac's camera.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            .frame(width: 230, height: 230)
+
+            VStack(alignment: .leading, spacing: 16) {
+                Step(n: 1, text: "Open Orchard on your iPhone or iPad.")
+                Step(n: 2, text: "Tap **Scan Mac's Code** and point the camera here.")
+                Step(n: 3, text: "It appears in Devices. Over USB-C it connects without a code.")
+                if let c = pairing.code {
+                    Text(c.hosts.filter { !$0.hasPrefix("169.254.") }.joined(separator: " · "))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: 220, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { pairing.rotate() }
+        .task {
+            // Follow network changes while the code is on screen.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                pairing.refreshCode()
+            }
         }
     }
 
@@ -223,5 +234,23 @@ private struct NearbyRow: View {
         if s.usbIP != nil { parts.append("USB-C") }
         if s.wifiIP != nil { parts.append("Wi-Fi") }
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct Step: View {
+    let n: Int
+    let text: LocalizedStringKey
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(n)")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(Palette.orchard, in: Circle())
+            Text(text)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

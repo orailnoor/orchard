@@ -37,6 +37,9 @@ final class ClusterStore: ObservableObject {
     @Published private(set) var devices: [SavedDevice] = []
     @Published private(set) var states: [String: DeviceState] = [:]
     @Published private(set) var nearby: [NearbyDevice] = []
+    /// A short message for the UI, e.g. "iPhone 16 Pro connected over USB-C".
+    @Published var announcement: String?
+    private var ignored = Set(UserDefaults.standard.stringArray(forKey: "orchard.ignored") ?? [])
 
     private var browser: NWBrowser?
     private var pollTask: Task<Void, Never>?
@@ -50,6 +53,7 @@ final class ClusterStore: ObservableObject {
     }
 
     func start() {
+        WorkerStatus.askerName = Host.current().localizedName ?? "Mac"
         startBrowsing()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -61,15 +65,19 @@ final class ClusterStore: ObservableObject {
 
     // MARK: Adding and removing
 
-    /// Adds a device from its QR code. Returns an error message, or nil.
-    func add(code: WorkerCode) async -> String? {
-        for host in [code.usbIP, code.wifiIP].compactMap({ $0 }) {
-            if let (status, _) = try? await WorkerStatus.fetch(host: host, timeout: 2) {
-                save(from: status)
+    /// Adds a device that scanned this Mac's code. Checks the Mac can reach
+    /// it (USB-C first, then Wi-Fi) before saving. Returns an error, or nil.
+    func add(paired status: WorkerStatus) async -> String? {
+        for host in [status.usbIP, status.wifiIP].compactMap({ $0 }) {
+            if let (fresh, _) = try? await WorkerStatus.fetch(host: host, timeout: 2), fresh.id == status.id {
+                ignored.remove(fresh.id)
+                UserDefaults.standard.set(Array(ignored), forKey: "orchard.ignored")
+                save(from: fresh)
+                announce("\(fresh.name) connected")
                 return nil
             }
         }
-        return "Can't reach \(code.name). Make sure Orchard is open on it and it's on the same Wi-Fi as this Mac, or plugged in with USB-C."
+        return "This Mac can't reach \(status.name). Put both on the same Wi-Fi, or plug it in with USB-C."
     }
 
     func add(nearby device: NearbyDevice) async -> String? {
@@ -97,6 +105,9 @@ final class ClusterStore: ObservableObject {
     }
 
     func remove(_ device: SavedDevice) {
+        // Don't auto-connect it again over USB-C; scanning the code re-adds it.
+        ignored.insert(device.id)
+        UserDefaults.standard.set(Array(ignored), forKey: "orchard.ignored")
         devices.removeAll { $0.id == device.id }
         states[device.id] = nil
         persist()
@@ -115,6 +126,14 @@ final class ClusterStore: ObservableObject {
         persist()
         refreshNearby()
         Task { await poll(device) }
+    }
+
+    func announce(_ text: String) {
+        withAnimation(.smooth) { announcement = text }
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if announcement == text { withAnimation(.smooth) { announcement = nil } }
+        }
     }
 
     private func persist() {
@@ -138,7 +157,15 @@ final class ClusterStore: ObservableObject {
     private func pollAll() async {
         await withTaskGroup(of: Void.self) { group in
             for d in devices { group.addTask { await self.poll(d) } }
+            // Nearby devices too: one that gets plugged in connects itself.
+            for n in nearby { group.addTask { await self.checkNearby(n) } }
         }
+    }
+
+    private func checkNearby(_ n: NearbyDevice) async {
+        guard let (status, _) = try? await WorkerStatus.fetch(from: n.endpoint, timeout: 1.5) else { return }
+        if let i = nearby.firstIndex(where: { $0.id == n.id }) { nearby[i].status = status }
+        await autoConnectIfUSB(status)
     }
 
     /// USB-C first (about 1 ms away and much faster per token), then Wi-Fi.
@@ -177,6 +204,18 @@ final class ClusterStore: ObservableObject {
         persist()
     }
 
+    // MARK: USB-C auto-connect
+
+    /// A device plugged into this Mac with a cable is added without asking:
+    /// plugging it in is the intent. Only if this Mac reaches it over the
+    /// USB-C link itself, and the user hasn't removed it before.
+    private func autoConnectIfUSB(_ status: WorkerStatus) async {
+        guard !isAdded(status.id), !ignored.contains(status.id), let usb = status.usbIP,
+              let (fresh, _) = try? await WorkerStatus.fetch(host: usb, timeout: 1), fresh.id == status.id else { return }
+        save(from: fresh)
+        announce("\(fresh.name) connected over USB-C")
+    }
+
     // MARK: Bonjour
 
     private var lastResults: Set<NWBrowser.Result> = []
@@ -212,10 +251,9 @@ final class ClusterStore: ObservableObject {
         // Fetch details (addresses, memory) for the list.
         for d in nearby where d.status == nil {
             Task {
-                if let (status, _) = try? await WorkerStatus.fetch(from: d.endpoint, timeout: 3),
-                   let i = self.nearby.firstIndex(where: { $0.id == d.id }) {
-                    self.nearby[i].status = status
-                }
+                guard let (status, _) = try? await WorkerStatus.fetch(from: d.endpoint, timeout: 3) else { return }
+                if let i = self.nearby.firstIndex(where: { $0.id == d.id }) { self.nearby[i].status = status }
+                await self.autoConnectIfUSB(status)
             }
         }
         // Re-find added devices that moved (new IP): their Bonjour record

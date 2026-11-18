@@ -82,6 +82,8 @@ enum GGUFReader {
 
         // Tensor sizes from the gaps between offsets (includes ≤32 B padding).
         let sorted = tensors.sorted { $0.offset < $1.offset }
+        // A download still in progress has its header but not all the data.
+        if let last = sorted.last, dataStart + Int64(last.offset) >= fileBytes { throw GGUFError.truncated }
         var size: [String: Int64] = [:]
         for (i, t) in sorted.enumerated() {
             let end = i + 1 < sorted.count ? Int64(sorted[i + 1].offset) : fileBytes - dataStart

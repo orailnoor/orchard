@@ -13,7 +13,9 @@ enum Orchard {
     static let workerService = "_orchard._tcp"
     /// The Mac advertises its API under this type, so devices can chat.
     static let apiService = "_orchard-api._tcp"
-    /// Worker QR codes: orchard://worker?id=…&name=…&wifi=…&usb=…
+    /// The Mac's pairing endpoint (POST /pair), reached from its QR code.
+    static let pairPort: UInt16 = 50054
+    /// The Mac's QR code: orchard://pair?name=…&hosts=…&port=…&token=…
     static let qrScheme = "orchard"
 }
 
@@ -49,44 +51,55 @@ struct WorkerStatus: Codable, Hashable {
     }
 }
 
-/// The payload of a worker's QR code.
-struct WorkerCode: Hashable {
-    var id: String
-    var name: String
-    var kind: String
-    var wifiIP: String?
-    var usbIP: String?
+/// The payload of the QR code the Mac shows. A device that scans it calls
+/// the Mac back on one of its addresses with the one-time token.
+struct PairCode: Hashable {
+    var macName: String
+    /// The Mac's IPv4 addresses: Wi-Fi, USB-C link, hotspot bridge…
+    var hosts: [String]
+    var port: UInt16
+    var token: String
 
     var url: URL {
         var c = URLComponents()
         c.scheme = Orchard.qrScheme
-        c.host = "worker"
+        c.host = "pair"
         c.queryItems = [
-            URLQueryItem(name: "id", value: id),
-            URLQueryItem(name: "name", value: name),
-            URLQueryItem(name: "kind", value: kind),
+            URLQueryItem(name: "name", value: macName),
+            URLQueryItem(name: "hosts", value: hosts.joined(separator: ",")),
+            URLQueryItem(name: "port", value: String(port)),
+            URLQueryItem(name: "token", value: token),
         ]
-        if let wifiIP { c.queryItems?.append(URLQueryItem(name: "wifi", value: wifiIP)) }
-        if let usbIP { c.queryItems?.append(URLQueryItem(name: "usb", value: usbIP)) }
         return c.url!
     }
 
-    init(id: String, name: String, kind: String, wifiIP: String?, usbIP: String?) {
-        self.id = id; self.name = name; self.kind = kind; self.wifiIP = wifiIP; self.usbIP = usbIP
+    init(macName: String, hosts: [String], port: UInt16, token: String) {
+        self.macName = macName; self.hosts = hosts; self.port = port; self.token = token
     }
 
     init?(string: String) {
         guard let c = URLComponents(string: string.trimmingCharacters(in: .whitespacesAndNewlines)),
-              c.scheme == Orchard.qrScheme, c.host == "worker" else { return nil }
+              c.scheme == Orchard.qrScheme, c.host == "pair" else { return nil }
         func q(_ n: String) -> String? { c.queryItems?.first { $0.name == n }?.value }
-        guard let id = q("id") else { return nil }
-        self.id = id
-        name = q("name") ?? "Device"
-        kind = q("kind") ?? "iPhone"
-        wifiIP = q("wifi")
-        usbIP = q("usb")
-        guard wifiIP != nil || usbIP != nil else { return nil }
+        guard let token = q("token"), let hosts = q("hosts")?.split(separator: ",").map(String.init), !hosts.isEmpty
+        else { return nil }
+        self.token = token
+        self.hosts = hosts
+        macName = q("name") ?? "Mac"
+        port = UInt16(q("port") ?? "") ?? Orchard.pairPort
     }
+}
+
+/// What a device sends to the Mac's /pair endpoint after scanning its code.
+struct PairRequest: Codable {
+    var token: String
+    var status: WorkerStatus
+}
+
+struct PairResponse: Codable {
+    var ok: Bool
+    var macName: String
+    var message: String?
 }
 
 /// Minimal HTTP GET over Network.framework, so the same code reaches a worker
@@ -172,8 +185,14 @@ enum TinyHTTP {
 }
 
 extension WorkerStatus {
+    /// Set on the Mac: sent with every poll so the device knows which Mac
+    /// added it ("Connected to …").
+    nonisolated(unsafe) static var askerName: String?
+
     static func fetch(from endpoint: NWEndpoint, timeout: TimeInterval = 1.5) async throws -> (WorkerStatus, TinyHTTP.Response) {
-        let res = try await TinyHTTP.get("/status", from: endpoint, timeout: timeout)
+        var path = "/status"
+        if let name = askerName?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) { path += "?mac=\(name)" }
+        let res = try await TinyHTTP.get(path, from: endpoint, timeout: timeout)
         return (try JSONDecoder().decode(WorkerStatus.self, from: res.body), res)
     }
 

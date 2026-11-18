@@ -49,38 +49,65 @@ enum Planner {
     }
     static let workerOverhead: Int64 = 220 << 20
 
-    /// Fills the Mac first (it keeps the output layer, so the logits never
-    /// cross the network), then workers in order: USB-C before Wi-Fi, then
-    /// fastest memory first. Every extra device costs a round trip per token,
-    /// so devices that aren't needed stay out.
+    /// Picks the fewest devices that can hold the model: the Mac alone if it
+    /// fits (fastest: no network in the loop), else the Mac plus workers in
+    /// order (USB-C before Wi-Fi, then faster memory), because every extra
+    /// device costs a round trip per token. The Mac always keeps the output
+    /// layer, so the logits never cross the network.
+    ///
+    /// Within that set, every device fills the same fraction of its budget.
+    /// Measured (8B, Mac + iPad over USB-C): the ratio barely changes speed,
+    /// 10.2–12 tok/s from 9/27 to 27/9, while filling the 8 GB Mac to the
+    /// brim risks paging; so headroom is shared instead.
     static func plan(model m: GGUFInfo, mac: PlanDevice, workers: [PlanDevice], context: Int, kvBytesPerElement: Double) -> Plan {
         let kv = m.kvBytesPerLayer(context: context, bytesPerElement: kvBytesPerElement)
         let perLayer = m.averageLayerBytes + kv
-        guard perLayer > 0, m.layerCount > 0 else {
-            return Plan(shares: [PlanShare(device: mac, layers: 0, bytes: 0)], fits: false, shortfallBytes: m.fileBytes, context: context)
+        let total = m.layerCount
+        guard perLayer > 0, total > 0 else {
+            return Plan(shares: [PlanShare(device: mac, layers: 0, bytes: 0)], fits: false,
+                        shortfallBytes: m.fileBytes, missingLayers: 0, context: context)
         }
-        var remaining = m.layerCount
-
         let macFixed = m.outputBytes + macOverhead(m)
-        let macLayers = max(0, min(remaining, Int((mac.budgetBytes - macFixed) / perLayer)))
-        remaining -= macLayers
+        let macCap = max(0, min(total, Int((mac.budgetBytes - macFixed) / perLayer)))
 
         let ordered = workers.sorted {
             if ($0.link == .usb) != ($1.link == .usb) { return $0.link == .usb }
             return $0.bandwidthGBs > $1.bandwidthGBs
         }
-        var workerShares: [PlanShare] = []
-        for w in ordered {
-            guard remaining > 0 else { break }
+        var chosen: [(PlanDevice, Int)] = []
+        var capacity = macCap
+        for w in ordered where capacity < total {
             let cap = max(0, Int((w.budgetBytes - workerOverhead) / perLayer))
-            let n = min(remaining, cap)
-            guard n > 0 else { continue }
-            remaining -= n
-            workerShares.append(PlanShare(device: w, layers: n, bytes: Int64(n) * perLayer + workerOverhead))
+            guard cap > 0 else { continue }
+            chosen.append((w, cap))
+            capacity += cap
+        }
+
+        // Same fill fraction everywhere; hand out rounding leftovers to the
+        // devices with the most room.
+        let need = min(total, capacity)
+        let fraction = capacity > 0 ? Double(need) / Double(capacity) : 0
+        var counts = chosen.map { Int(Double($0.1) * fraction) }
+        var macLayers = Int(Double(macCap) * fraction)
+        var left = need - macLayers - counts.reduce(0, +)
+        while left > 0 {
+            var best = -1
+            var bestRoom = macCap - macLayers
+            for (i, c) in chosen.enumerated() where c.1 - counts[i] > bestRoom {
+                best = i; bestRoom = c.1 - counts[i]
+            }
+            if bestRoom <= 0 { break }
+            if best < 0 { macLayers += 1 } else { counts[best] += 1 }
+            left -= 1
+        }
+
+        let workerShares = zip(chosen, counts).compactMap { (c, n) -> PlanShare? in
+            n > 0 ? PlanShare(device: c.0, layers: n, bytes: Int64(n) * perLayer + workerOverhead) : nil
         }
         let macShare = PlanShare(device: mac, layers: macLayers, bytes: Int64(macLayers) * perLayer + macFixed)
-        return Plan(shares: workerShares + [macShare], fits: remaining == 0,
-                    shortfallBytes: Int64(remaining) * perLayer, missingLayers: remaining, context: context)
+        let missing = total - need
+        return Plan(shares: workerShares + [macShare], fits: missing == 0,
+                    shortfallBytes: Int64(missing) * perLayer, missingLayers: missing, context: context)
     }
 }
 

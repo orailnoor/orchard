@@ -38,7 +38,9 @@ final class WorkerModel: ObservableObject {
     @Published var usbIP: String?
 
     let id: String = UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString
-    let name = UIDevice.current.name
+    /// iOS only reveals "iPhone"/"iPad" as the device name, so use the
+    /// model's marketing name.
+    let name = NetworkInfo.marketingName(NetworkInfo.machineModel())
     let kind = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
     let hardware = NetworkInfo.machineModel()
 
@@ -47,8 +49,53 @@ final class WorkerModel: ObservableObject {
     /// Footprint before any layers arrived: app, Metal kernels, buffers.
     private var baseFootprintMB = 0
 
-    var code: WorkerCode {
-        WorkerCode(id: id, name: name, kind: kind, wifiIP: wifiIP, usbIP: usbIP)
+    /// The Mac this device last paired with (shown while waiting for it).
+    @Published var pairedMac: String? = UserDefaults.standard.string(forKey: "orchard.pairedMac")
+
+    /// When a Mac last checked on this device (it polls every 2 s once added).
+    @Published var lastSeenByMac: Date?
+    var isAddedToMac: Bool { lastSeenByMac.map { Date().timeIntervalSince($0) < 8 } ?? false }
+
+    func seenByMac(_ mac: String) {
+        lastSeenByMac = Date()
+        if pairedMac != mac {
+            pairedMac = mac
+            UserDefaults.standard.set(mac, forKey: "orchard.pairedMac")
+        }
+    }
+
+    /// Calls the Mac back on each address from its code at once; the first
+    /// that answers wins (USB-C and Wi-Fi race each other).
+    func pair(with code: PairCode) async -> String? {
+        refresh()
+        let body = try? JSONEncoder().encode(PairRequest(token: code.token, status: status))
+        let result: PairResponse? = await withTaskGroup(of: PairResponse?.self) { group in
+            for host in code.hosts {
+                group.addTask {
+                    guard let url = URL(string: "http://\(host):\(code.port)/pair") else { return nil }
+                    var req = URLRequest(url: url)
+                    req.httpMethod = "POST"
+                    req.httpBody = body
+                    req.timeoutInterval = 6
+                    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
+                    return try? JSONDecoder().decode(PairResponse.self, from: data)
+                }
+            }
+            var failure: PairResponse?
+            for await r in group {
+                if let r, r.ok { group.cancelAll(); return r }
+                if let r { failure = r }
+            }
+            return failure
+        }
+        guard let result else {
+            return "Can't reach \(code.macName). Join the same Wi-Fi as the Mac, or plug in with USB-C."
+        }
+        guard result.ok else { return result.message ?? "\(code.macName) didn't accept this device." }
+        pairedMac = result.macName
+        UserDefaults.standard.set(result.macName, forKey: "orchard.pairedMac")
+        return nil
     }
 
     /// Memory now holding the Mac's layers (footprint above the idle app).
@@ -68,8 +115,11 @@ final class WorkerModel: ObservableObject {
             .appendingPathComponent("rpc-cache").path
         running = true
         refresh()
-        statusServer = StatusServer(id: id, kind: kind, name: name) { [weak self] in
-            await MainActor.run { self?.status }
+        statusServer = StatusServer(id: id, kind: kind, name: name) { [weak self] mac in
+            await MainActor.run {
+                if let mac { self?.seenByMac(mac) }
+                return self?.status
+            }
         }
         statusServer?.start()
         // Metal setup can take a moment; keep it off the main thread so
@@ -93,7 +143,7 @@ final class WorkerModel: ObservableObject {
         }
     }
 
-    private func refresh() {
+    func refresh() {
         running = OrchardWorker.isRunning()
         if let err = OrchardWorker.lastError() { error = err }
         peer = OrchardWorker.connectedPeer()
@@ -109,11 +159,11 @@ final class WorkerModel: ObservableObject {
 /// _orchard._tcp so the Mac finds this device and its addresses.
 final class StatusServer: @unchecked Sendable {
     private var listener: NWListener?
-    private let provider: () async -> WorkerStatus?
+    private let provider: (String?) async -> WorkerStatus?
     private let service: NWListener.Service
     private let queue = DispatchQueue(label: "orchard.status")
 
-    init(id: String, kind: String, name: String, provider: @escaping () async -> WorkerStatus?) {
+    init(id: String, kind: String, name: String, provider: @escaping (String?) async -> WorkerStatus?) {
         self.provider = provider
         let txt = NWTXTRecord(["id": id, "kind": kind, "rpc": String(Orchard.rpcPort), "proto": "rpc7"])
         service = NWListener.Service(name: name, type: Orchard.workerService, domain: nil, txtRecord: txt)
@@ -138,10 +188,14 @@ final class StatusServer: @unchecked Sendable {
 
     private func handle(_ conn: NWConnection) {
         conn.start(queue: queue)
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] _, _, _, _ in
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
             guard let self else { conn.cancel(); return }
+            // "GET /status?mac=<name> HTTP/1.1": which Mac is asking.
+            let line = data.map { String(decoding: $0.prefix(512), as: UTF8.self) }?.components(separatedBy: "\r\n").first ?? ""
+            let target = line.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+            let mac = URLComponents(string: target)?.queryItems?.first { $0.name == "mac" }?.value
             Task {
-                let status = await self.provider()
+                let status = await self.provider(mac)
                 let body = (try? JSONEncoder().encode(status)) ?? Data("{}".utf8)
                 var head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                 head += "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
@@ -260,6 +314,27 @@ enum NetworkInfo {
             }
         }
         return (wifi ?? other, usb)
+    }
+
+    static func marketingName(_ id: String) -> String {
+        let names = [
+            "iPhone15,2": "iPhone 14 Pro", "iPhone15,3": "iPhone 14 Pro Max",
+            "iPhone15,4": "iPhone 15", "iPhone15,5": "iPhone 15 Plus",
+            "iPhone16,1": "iPhone 15 Pro", "iPhone16,2": "iPhone 15 Pro Max",
+            "iPhone17,1": "iPhone 16 Pro", "iPhone17,2": "iPhone 16 Pro Max",
+            "iPhone17,3": "iPhone 16", "iPhone17,4": "iPhone 16 Plus", "iPhone17,5": "iPhone 16e",
+            "iPhone18,1": "iPhone 17 Pro", "iPhone18,2": "iPhone 17 Pro Max",
+            "iPhone18,3": "iPhone 17", "iPhone18,4": "iPhone Air",
+            "iPad13,16": "iPad Air (M1)", "iPad13,17": "iPad Air (M1)",
+            "iPad13,4": "iPad Pro 11\" (M1)", "iPad13,5": "iPad Pro 11\" (M1)",
+            "iPad13,8": "iPad Pro 12.9\" (M1)", "iPad13,9": "iPad Pro 12.9\" (M1)",
+            "iPad14,3": "iPad Pro 11\" (M2)", "iPad14,5": "iPad Pro 12.9\" (M2)",
+            "iPad14,8": "iPad Air 11\" (M2)", "iPad14,10": "iPad Air 13\" (M2)",
+            "iPad16,3": "iPad Pro 11\" (M4)", "iPad16,5": "iPad Pro 13\" (M4)",
+            "iPad15,3": "iPad Air 11\" (M3)", "iPad15,5": "iPad Air 13\" (M3)",
+            "iPad16,1": "iPad mini (A17 Pro)",
+        ]
+        return names[id] ?? UIDevice.current.name
     }
 
     static func machineModel() -> String {
