@@ -74,6 +74,24 @@ same splits load and run. My guess, not yet verified, is that the Metal
 buffers wrap the whole mapped file rather than only the Mac's layers.
 `scripts/serve.sh` now passes `-lm none` by default.
 
+### Gemma 3 27B IT IQ3_XXS (10.7 GB): Mac + iPad + iPhone, started from the Orchard app
+
+Setup:
+- Devices: MacBook Air M2 (8 GB), iPad Air M1 (8 GB), iPhone 16 Pro (8 GB).
+- Both phones were connected automatically over USB-C (7–8 ms).
+- Split by the planner: iPad 24, iPhone 23, Mac 15 of 62 layers.
+- 4K context, q8_0 cache, n-gram speculation on.
+- Loading took about 4.4 min, mostly sending ~7.5 GB of layers over USB.
+- The Mac's free memory while running was 17%.
+
+| Task | Generation | Prompt |
+|---|---:|---:|
+| Free text (128 tokens) | **3.4 tok/s** | 11 tok/s |
+| Code edit, return the whole file (585 tokens), `ngram-simple` | **10.0 tok/s** (504/607 drafts accepted) | 19 tok/s |
+
+A 27B model doesn't fit on any one of these devices. Across the three it runs
+at reading speed for edits, and slower than reading speed for free text.
+
 ### What the numbers say
 
 - **A split costs a fixed amount per token, not per layer.** Over USB-C, moving
