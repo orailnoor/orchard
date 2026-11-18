@@ -27,6 +27,7 @@ static std::atomic<int> g_port{0};
 static std::mutex g_error_mutex;
 static std::string g_error;  // why the server stopped, if it did
 static std::string g_device;
+static std::atomic<long> g_metal_ws_mb{0};
 
 static void workerLog(ggml_log_level level, const char *text, void *) {
     if (text && level >= GGML_LOG_LEVEL_INFO && level != GGML_LOG_LEVEL_CONT) {
@@ -108,7 +109,10 @@ static void runRadioKeepAwake() {
     if (!dev) dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU);
     if (!dev) dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
     if (!dev) return @"No compute device found";
-    g_device = std::string(ggml_backend_dev_name(dev)) + " · " + ggml_backend_dev_description(dev);
+    g_device = std::string(ggml_backend_dev_description(dev));
+    size_t dev_free = 0, dev_total = 0;
+    ggml_backend_dev_memory(dev, &dev_free, &dev_total);
+    g_metal_ws_mb = (long)(dev_total / (1024 * 1024));
 
     [[NSFileManager defaultManager] createDirectoryAtPath:cacheDir
                               withIntermediateDirectories:YES attributes:nil error:nil];
@@ -153,6 +157,10 @@ static void runRadioKeepAwake() {
 
 + (NSString *)deviceName {
     return [NSString stringWithUTF8String:g_device.c_str()];
+}
+
++ (long)metalWorkingSetMb {
+    return g_metal_ws_mb;
 }
 
 + (long)availableMemoryMb {

@@ -15,12 +15,14 @@ targets:
     supportedDestinations: [iOS]
     sources:
       - Sources
+      - ../shared
       - path: ../../vendor/llama-ios/metal
         buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.orailnoor.orchard.worker
         TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Sources/Info.plist
         CODE_SIGN_ENTITLEMENTS: Sources/OrchardWorker.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridging-Header.h

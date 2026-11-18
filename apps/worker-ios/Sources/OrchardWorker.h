@@ -17,6 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)deviceName;
 /// Memory this process may still allocate before iOS kills it.
 + (long)availableMemoryMb;
+/// Metal's recommendedMaxWorkingSetSize for the worker's GPU.
++ (long)metalWorkingSetMb;
 /// This process's physical footprint (≈ the layers the master put here).
 + (long)footprintMb;
 /// Measured CPU read bandwidth in GB/s (the planner weights layers by it).

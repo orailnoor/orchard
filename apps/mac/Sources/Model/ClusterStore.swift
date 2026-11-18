@@ -1,0 +1,233 @@
+import Foundation
+import Network
+import SwiftUI
+
+/// A worker the user added. Addresses are refreshed whenever the device is
+/// seen again (new Wi-Fi, replugged USB-C).
+struct SavedDevice: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var kind: String
+    var wifiIP: String?
+    var usbIP: String?
+}
+
+/// What we currently know about an added worker.
+struct DeviceState: Hashable {
+    var status: WorkerStatus?
+    var link: PlanDevice.Link?      // nil = offline
+    var host: String?
+    var rttMs: Double?
+    var lastSeen: Date?
+
+    var isOnline: Bool { link != nil }
+}
+
+/// A worker found on the network that isn't added yet.
+struct NearbyDevice: Identifiable, Hashable {
+    var id: String
+    var name: String
+    var kind: String
+    var status: WorkerStatus?
+    var endpoint: NWEndpoint
+}
+
+@MainActor
+final class ClusterStore: ObservableObject {
+    @Published private(set) var devices: [SavedDevice] = []
+    @Published private(set) var states: [String: DeviceState] = [:]
+    @Published private(set) var nearby: [NearbyDevice] = []
+
+    private var browser: NWBrowser?
+    private var pollTask: Task<Void, Never>?
+    private let defaultsKey = "orchard.devices"
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: defaultsKey),
+           let saved = try? JSONDecoder().decode([SavedDevice].self, from: data) {
+            devices = saved
+        }
+    }
+
+    func start() {
+        startBrowsing()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.pollAll()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    // MARK: Adding and removing
+
+    /// Adds a device from its QR code. Returns an error message, or nil.
+    func add(code: WorkerCode) async -> String? {
+        for host in [code.usbIP, code.wifiIP].compactMap({ $0 }) {
+            if let (status, _) = try? await WorkerStatus.fetch(host: host, timeout: 2) {
+                save(from: status)
+                return nil
+            }
+        }
+        return "Can't reach \(code.name). Make sure Orchard is open on it and it's on the same Wi-Fi as this Mac, or plugged in with USB-C."
+    }
+
+    func add(nearby device: NearbyDevice) async -> String? {
+        if let status = device.status {
+            save(from: status)
+            return nil
+        }
+        guard let (status, _) = try? await WorkerStatus.fetch(from: device.endpoint, timeout: 3) else {
+            return "\(device.name) stopped answering."
+        }
+        save(from: status)
+        return nil
+    }
+
+    /// Adds by IP address (e.g. a hotspot or another subnet where Bonjour
+    /// doesn't reach).
+    func add(address: String) async -> String? {
+        let host = address.trimmingCharacters(in: .whitespaces).components(separatedBy: ":").first ?? ""
+        guard !host.isEmpty else { return "Enter the IP address shown on the device." }
+        guard let (status, _) = try? await WorkerStatus.fetch(host: host, timeout: 3) else {
+            return "Nothing answered at \(host). Check the address and that Orchard is open on the device."
+        }
+        save(from: status)
+        return nil
+    }
+
+    func remove(_ device: SavedDevice) {
+        devices.removeAll { $0.id == device.id }
+        states[device.id] = nil
+        persist()
+        refreshNearby()
+    }
+
+    func isAdded(_ id: String) -> Bool { devices.contains { $0.id == id } }
+
+    private func save(from s: WorkerStatus) {
+        let device = SavedDevice(id: s.id, name: s.name, kind: s.kind, wifiIP: s.wifiIP, usbIP: s.usbIP)
+        if let i = devices.firstIndex(where: { $0.id == s.id }) {
+            devices[i] = device
+        } else {
+            withAnimation(.smooth) { devices.append(device) }
+        }
+        persist()
+        refreshNearby()
+        Task { await poll(device) }
+    }
+
+    private func persist() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(devices), forKey: defaultsKey)
+    }
+
+    // MARK: Live status
+
+    /// Online workers as the planner sees them.
+    var planDevices: [PlanDevice] {
+        devices.compactMap { d in
+            guard let st = states[d.id], let link = st.link, let host = st.host, let status = st.status else { return nil }
+            // A worker already holding our layers counts them as available.
+            return PlanDevice(id: d.id, name: d.name, kind: d.kind, link: link,
+                              endpoint: "\(host):\(status.rpcPort)",
+                              budgetBytes: Int64(status.budgetMB) << 20,
+                              bandwidthGBs: status.bandwidthGBs)
+        }
+    }
+
+    private func pollAll() async {
+        await withTaskGroup(of: Void.self) { group in
+            for d in devices { group.addTask { await self.poll(d) } }
+        }
+    }
+
+    /// USB-C first (about 1 ms away and much faster per token), then Wi-Fi.
+    private func poll(_ d: SavedDevice) async {
+        var candidates: [(String, PlanDevice.Link)] = []
+        if let u = d.usbIP { candidates.append((u, .usb)) }
+        if let w = d.wifiIP { candidates.append((w, .wifi)) }
+        for (host, link) in candidates {
+            if let (status, res) = try? await WorkerStatus.fetch(host: host, timeout: link == .usb ? 0.6 : 1.5),
+               status.id == d.id {
+                var st = states[d.id] ?? DeviceState()
+                st.status = status
+                // A USB address only counts if this Mac reached it over USB.
+                st.link = link
+                st.host = host
+                st.rttMs = res.rttMs
+                st.lastSeen = Date()
+                states[d.id] = st
+                if status.wifiIP != d.wifiIP || status.usbIP != d.usbIP || status.name != d.name {
+                    updateAddresses(of: d.id, from: status)
+                }
+                return
+            }
+        }
+        var st = states[d.id] ?? DeviceState()
+        st.link = nil
+        st.rttMs = nil
+        states[d.id] = st
+    }
+
+    private func updateAddresses(of id: String, from s: WorkerStatus) {
+        guard let i = devices.firstIndex(where: { $0.id == id }) else { return }
+        devices[i].name = s.name
+        if let w = s.wifiIP { devices[i].wifiIP = w }
+        devices[i].usbIP = s.usbIP
+        persist()
+    }
+
+    // MARK: Bonjour
+
+    private var lastResults: Set<NWBrowser.Result> = []
+
+    private func startBrowsing() {
+        let b = NWBrowser(for: .bonjourWithTXTRecord(type: Orchard.workerService, domain: nil), using: .tcp)
+        b.browseResultsChangedHandler = { [weak self] results, _ in
+            Task { @MainActor in
+                self?.lastResults = results
+                self?.refreshNearby()
+            }
+        }
+        b.start(queue: .main)
+        browser = b
+    }
+
+    private func refreshNearby() {
+        var seen: [String: NearbyDevice] = [:]
+        for r in lastResults {
+            guard case .service(let name, _, _, _) = r.endpoint else { continue }
+            var id = name, kind = "iPhone"
+            if case .bonjour(let txt) = r.metadata {
+                id = txt["id"] ?? name
+                kind = txt["kind"] ?? kind
+            }
+            // A device shows up once per interface (Wi-Fi, USB-C): keep one.
+            if isAdded(id) || seen[id] != nil { continue }
+            seen[id] = NearbyDevice(id: id, name: name, kind: kind, status: nearby.first { $0.id == id }?.status, endpoint: r.endpoint)
+        }
+        withAnimation(.smooth) {
+            nearby = seen.values.sorted { $0.name < $1.name }
+        }
+        // Fetch details (addresses, memory) for the list.
+        for d in nearby where d.status == nil {
+            Task {
+                if let (status, _) = try? await WorkerStatus.fetch(from: d.endpoint, timeout: 3),
+                   let i = self.nearby.firstIndex(where: { $0.id == d.id }) {
+                    self.nearby[i].status = status
+                }
+            }
+        }
+        // Re-find added devices that moved (new IP): their Bonjour record
+        // still carries their id.
+        for r in lastResults {
+            if case .bonjour(let txt) = r.metadata, let id = txt["id"], isAdded(id), states[id]?.isOnline != true {
+                Task {
+                    if let (status, _) = try? await WorkerStatus.fetch(from: r.endpoint, timeout: 3) {
+                        self.updateAddresses(of: id, from: status)
+                    }
+                }
+            }
+        }
+    }
+}

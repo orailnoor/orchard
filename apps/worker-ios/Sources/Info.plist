@@ -24,8 +24,13 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Orchard lets your Mac run part of a language model on this device over the local network.</string>
+	<string>Orchard lets your Mac run part of a language model on this device, and lets you chat with it, over your local network.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>NSBonjourServices</key>
-	<array><string>_orchard._tcp</string></array>
+	<array>
+		<string>_orchard._tcp</string>
+		<string>_orchard-api._tcp</string>
+	</array>
 </dict>
 </plist>

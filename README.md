@@ -9,9 +9,10 @@ run some of the model's layers on their own GPUs (Metal). Under the hood it is
 llama.cpp's RPC backend on every device. Orchard adds the native apps,
 discovery, placement and the speed work around it.
 
-> **Status: proof of concept.** The Mac runs `llama-server --rpc` against an
-> iPad running llama.cpp's RPC server on Metal. Numbers are below. The
-> menu-bar app, the planner and pairing are designed but not built yet.
+> **Status: early, working.** The Orchard Mac app finds iPhones and iPads,
+> plans the split, runs `llama-server --rpc` and lets you chat from any
+> device. The worker app runs llama.cpp's RPC server on Metal. Pairing with an
+> allowlist isn't built yet: use it on networks you trust.
 
 ## Proof-of-concept results
 
@@ -150,30 +151,57 @@ iOS app was dropped. Orchard aims at the devices people already carry:
 
 ### Discovery and pairing
 
-- **Workers advertise themselves over Bonjour** as `_orchard._tcp`, with this
-  TXT record: `proto=rpc4 port=50052 bw=<GB/s> free_mb=<MB> model=<iPad13,16>`.
-  This works already:
-  `dns-sd -B _orchard._tcp` on the Mac lists the iPad.
-- **The Mac will browse for workers with `NWBrowser`.** No QR codes are needed.
+- **Each worker runs two servers:** llama.cpp's RPC server on port 50052, and
+  a small status endpoint on port 50053 (`GET /status` returns JSON: id,
+  Wi-Fi and USB-C addresses, Metal working set, free memory, footprint,
+  bandwidth, connected master).
+- **Workers advertise themselves over Bonjour** as `_orchard._tcp`, on the
+  status port, with `id`, `kind` and `rpc` in the TXT record.
+- **The Mac app has three ways to add a device**, the same as PrivateLM's
+  phone cluster:
+  - **Nearby:** found automatically with `NWBrowser`, over Wi-Fi and USB-C.
+  - **Scan Code:** the worker shows a QR code
+    (`orchard://worker?id=…&wifi=…&usb=…`), which the Mac reads with its
+    camera (built-in, external or Continuity Camera) using Vision.
+  - **Address:** type the IP. Useful on hotspots and networks that block
+    Bonjour.
+- **Added devices are remembered by id.** If a device's IP changes, Bonjour
+  finds it again.
+- **The Mac also advertises its API** as `_orchard-api._tcp`, so the iOS app's
+  chat tab finds it.
 - **llama.cpp's RPC server has no authentication.** Anyone on the network can
   send it tensors and graphs. Planned fix:
   1. You confirm the pairing on the device.
   2. The worker then accepts connections only from the paired Mac's IP. This
      needs a small patch to the accept loop.
 - Until that patch exists, **run workers only on networks you trust.**
-- **Links:** Wi-Fi by default. USB-C is used automatically when the device is
-  plugged in, because it shows up as a 169.254.x.x interface. Bonjour already
-  advertises the worker on both.
+- **Links:** the Mac polls each added device every 2 s, trying its USB-C
+  address first and then Wi-Fi, and uses whichever answers. The card shows
+  the link and its round-trip time. Plug a device in and the next Start uses
+  USB-C.
+- **A worker serves one master at a time.** If the Mac's `llama-server` is
+  killed without closing its connection, the worker can stay stuck on the
+  dead connection, still holding its layers, until the app is restarted. The
+  Mac app now stops its server on SIGTERM and kills a leftover server on
+  launch. A timeout on the worker side is still to do.
 
 ### Speed
 
-- **Placement planner:**
-  - Each device's share of layers is proportional to its measured bandwidth,
-    capped by its free memory, filling the fastest devices first.
-  - The Mac keeps the output layer.
-  - Prefer USB-C links over Wi-Fi.
-  - Add a worker only when the model doesn't fit on the devices already in
-    use. Each extra device adds a fixed cost per token.
+- **Placement planner (`apps/mac/Sources/Model/Planner.swift`):**
+  - It reads the GGUF header for the exact bytes of each layer, the output
+    layer, the vocabulary size and the attention shape. It sizes the KV cache
+    per layer, accounting for Gemma's sliding window and the q8_0 cache.
+  - The Mac gets as many layers as fit after its output copy and compute
+    buffers. Workers then take the rest: USB-C before Wi-Fi, then faster
+    memory first. Each device gets only as many layers as its budget allows.
+  - Devices that aren't needed stay out of the pipeline, because each one
+    adds a fixed cost per token.
+  - **Budgets:**
+    - Mac: 78% of Metal's working set.
+    - Workers: 85% of min(Metal working set, available memory) − 250 MB.
+  - Measured: for an 8B model split between Mac and iPad over USB-C, the
+    ratio barely matters. iPad 9/Mac 27, 18/18, 22/14 and 27/9 all ran at
+    10.2–12 tok/s, so the fixed per-token cost dominates.
 - **Speculative decoding:**
   - n-gram lookup is on by default for edit and code workloads, using
     `ngram-mod` / `ngram-simple`.
@@ -190,35 +218,46 @@ iOS app was dropped. Orchard aims at the devices people already carry:
 
 ### Apps
 
-- **macOS menu-bar app (planned):**
-  - SwiftUI `MenuBarExtra`.
-  - Discovers workers and runs the planner.
-  - Supervises a bundled `llama-server`.
-  - Shows tok/s, the share on each device and the link type.
-- **iOS/iPadOS worker app (`apps/worker-ios`, working):**
-  - Runs the RPC server on Metal.
-  - Advertises itself over Bonjour.
-  - Shows the connected master, its IPs, its share in MB, free memory and
-    memory bandwidth.
-  - Keeps the screen awake.
-  - The chat tab is planned.
+- **Orchard for Mac (`apps/mac`, SwiftUI, macOS 14+):**
+  - **Cluster view:**
+    - Model picker. It reads GGUFs from your folders and shows the quant,
+      size and layer count.
+    - Context size, n-gram speculation and compact cache options.
+    - Start/Stop, with load stages.
+  - **The split bar** shows each device's layers and GB, and how much is
+    missing if the model doesn't fit.
+  - **Device cards** show live link (USB-C/Wi-Fi + ms), memory budget, the
+    current share and bandwidth.
+  - **Add Device sheet:** Nearby, Scan Code or Address.
+  - **Chat** with streaming, a collapsible thought process and tok/s.
+  - **Menu-bar panel:** status, split, devices, Start/Stop.
+  - **Bundles one static `llama-server`** (17 MB, Metal embedded). Build it
+    with `scripts/build-macos-app-server.sh`.
+- **Orchard for iPhone and iPad (`apps/worker-ios`):**
+  - **Share tab:**
+    - A ring showing how much of the model is on this device.
+    - Status ("Working for your Mac" + USB-C/Wi-Fi).
+    - A QR code for adding it from the Mac.
+    - Stats: bandwidth, free memory, Wi-Fi and USB-C addresses, GPU.
+  - **Chat tab:** talks to the Mac's API. It uses the Mac this device is
+    working for, or finds one over Bonjour.
+  - Keeps the screen awake, precompiled Metal kernels, status server.
+- **Shared code (`apps/shared`):** wire formats, the tiny HTTP client, and
+  the chat model and view used by both apps.
 
 ### Roadmap
 
 1. **Proof of concept** ✅: build scripts, iOS worker app, Bonjour advert,
    benchmarks.
-2. **Find the per-token overhead on the iPad:**
+2. **Apps** ✅: Mac app (discover/scan/add, planner, server, chat, menu bar)
+   and the redesigned worker app with chat.
+3. **Find the per-token overhead on the iPad:**
    - Add timestamps to the worker for receive → graph done → send.
    - Check GPU clock ramp-up and command-buffer latency.
    - Compare with `llama-bench` running on the iPad itself.
-3. **macOS menu-bar app** with `NWBrowser` discovery that supervises
-   `llama-server`.
-4. **Placement planner and speculative decoding:**
-   - Planner driven by bandwidth and free memory.
-   - n-gram lookup on by default.
-   - Draft model on the Mac.
-5. **Pairing and IP allowlist; several workers** (iPhone 17 Pro and
-   iPhone 16 Pro); a chat tab in the worker app.
+4. **Draft-model speculation** on the Mac, for free-text answers.
+5. **Pairing and IP allowlist.** Also a timeout on the worker for dead
+   masters.
 
 ## Quickstart
 
@@ -231,15 +270,19 @@ scripts/build-macos.sh        # build/macos/bin/{llama-server,ggml-rpc-server,ll
 scripts/build-ios.sh          # vendor/llama-ios/{lib,include,metal}
 ```
 
-Worker app (iPhone/iPad):
+Apps:
 
 ```bash
-cd apps/worker-ios
-ORCHARD_TEAM=<your team id> xcodegen generate
-open OrchardWorker.xcodeproj   # run on the device, then allow Local Network access
+scripts/build-macos-app-server.sh                       # static llama-server for the Mac app
+cd apps/mac && ORCHARD_TEAM=<team id> xcodegen generate && open Orchard.xcodeproj
+cd apps/worker-ios && ORCHARD_TEAM=<team id> xcodegen generate && open OrchardWorker.xcodeproj
 ```
 
-Find workers and serve:
+Run the worker on each iPhone/iPad (allow Local Network access), then in
+Orchard on the Mac choose Add Device. In the model menu, use "Add Model
+Folder…" to point it at your GGUFs.
+
+Without the apps (command line):
 
 ```bash
 dns-sd -B _orchard._tcp                         # list workers
@@ -259,8 +302,10 @@ Results are appended to `bench/results/results.jsonl`.
 ## Layout
 
 ```
-apps/worker-ios/     SwiftUI worker app (XcodeGen project.yml)
-scripts/             build-macos.sh, build-ios.sh, serve.sh
+apps/mac/            Orchard for Mac (XcodeGen project.yml)
+apps/worker-ios/     Orchard for iPhone/iPad (XcodeGen project.yml)
+apps/shared/         code used by both apps (wire format, chat)
+scripts/             build-macos.sh, build-ios.sh, build-macos-app-server.sh, serve.sh, make-icon.swift
 bench/               measure.py (OpenAI API timings), run.sh, results/
 vendor/llama.cpp     llama.cpp at b11157 (git submodule)
 ```

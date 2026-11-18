@@ -7,3 +7,5 @@ DerivedData/
 xcuserdata/
 /build-*.log
 bench/results/*.log
+apps/mac/*.xcodeproj
+/build-macos-static.log
