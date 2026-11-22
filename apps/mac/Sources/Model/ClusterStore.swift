@@ -174,26 +174,44 @@ final class ClusterStore: ObservableObject {
         if let u = d.usbIP { candidates.append((u, .usb)) }
         if let w = d.wifiIP { candidates.append((w, .wifi)) }
         for (host, link) in candidates {
-            if let (status, res) = try? await WorkerStatus.fetch(host: host, timeout: link == .usb ? 0.6 : 1.5),
-               status.id == d.id {
-                var st = states[d.id] ?? DeviceState()
-                st.status = status
-                // A USB address only counts if this Mac reached it over USB.
-                st.link = link
-                st.host = host
-                st.rttMs = res.rttMs
-                st.lastSeen = Date()
-                states[d.id] = st
-                if status.wifiIP != d.wifiIP || status.usbIP != d.usbIP || status.name != d.name {
-                    updateAddresses(of: d.id, from: status)
-                }
+            guard let (status, res) = try? await WorkerStatus.fetch(host: host, timeout: link == .usb ? 0.8 : 1.5),
+                  status.id == d.id else { continue }
+            if status.wifiIP != d.wifiIP || status.usbIP != d.usbIP || status.name != d.name {
+                updateAddresses(of: d.id, from: status)
+            }
+            // Reached over Wi-Fi but the device reports a different USB-C
+            // address (re-plugged cables get a new 169.254.x.x): try it now
+            // instead of a poll later, so Start doesn't pick Wi-Fi.
+            if link == .wifi, let usb = status.usbIP, usb != d.usbIP,
+               let (fresh, usbRes) = try? await WorkerStatus.fetch(host: usb, timeout: 0.8), fresh.id == d.id {
+                record(d.id, status: fresh, link: .usb, host: usb, rtt: usbRes.rttMs)
                 return
             }
+            record(d.id, status: status, link: link, host: host, rtt: res.rttMs)
+            return
         }
         var st = states[d.id] ?? DeviceState()
         st.link = nil
         st.rttMs = nil
         states[d.id] = st
+    }
+
+    private func record(_ id: String, status: WorkerStatus, link: PlanDevice.Link, host: String, rtt: Double) {
+        var st = states[id] ?? DeviceState()
+        st.status = status
+        st.link = link
+        st.host = host
+        st.rttMs = rtt
+        st.lastSeen = Date()
+        states[id] = st
+    }
+
+    /// Checks every device's links right now (e.g. just before Start), so the
+    /// plan uses USB-C wherever it's plugged in.
+    func refreshLinks() async {
+        await withTaskGroup(of: Void.self) { group in
+            for d in devices { group.addTask { await self.poll(d) } }
+        }
     }
 
     private func updateAddresses(of id: String, from s: WorkerStatus) {

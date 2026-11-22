@@ -320,6 +320,11 @@ private struct WorkerCard: View {
                 Spacer(minLength: 0)
                 if let status = st?.status, st?.isOnline == true {
                     MemoryBar(used: usedBytes(status), total: Int64(status.budgetMB) << 20, color: color)
+                    if let note = linkNote(st) {
+                        Label(note, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                     HStack {
                         Text(caption(status))
                         Spacer()
@@ -346,8 +351,19 @@ private struct WorkerCard: View {
         return share?.bytes ?? 0
     }
 
+    /// The running server keeps the link it started with; say so when a
+    /// faster one has appeared since.
+    private func linkNote(_ st: DeviceState?) -> String? {
+        guard server.isRunning || server.isBusy, let running = share?.device.link,
+              running == .wifi, st?.link == .usb else { return nil }
+        return "Running over Wi-Fi. Stop and Start to use USB-C."
+    }
+
     private func caption(_ s: WorkerStatus) -> String {
-        if s.peer != nil { return "Running \(share?.layers ?? 0) layers" }
+        if s.peer != nil {
+            let via = share?.device.link == .usb ? " over USB-C" : share?.device.link == .wifi ? " over Wi-Fi" : ""
+            return "Running \(share?.layers ?? 0) layers\(via)"
+        }
         if let share { return "Will hold \(share.layers) layers" }
         return "Not needed"
     }

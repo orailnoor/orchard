@@ -160,9 +160,14 @@ final class AppModel: ObservableObject {
     }
 
     func run() {
-        guard let m = library.selected, let p = plan, p.fits else { return }
-        chat.clear()
-        server.start(model: m, plan: p)
+        guard library.selected != nil, !server.isBusy, !server.isRunning else { return }
+        Task {
+            // Fresh links first: a re-plugged cable has a new USB-C address.
+            await cluster.refreshLinks()
+            guard let m = library.selected, let p = plan, p.fits else { return }
+            chat.clear()
+            server.start(model: m, plan: p)
+        }
     }
 }
 
