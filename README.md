@@ -122,7 +122,7 @@ at reading speed for edits, and slower than reading speed for free text.
   trip verifies up to 16 tokens. On free text it does
   nothing, and a small draft model on the Mac is the plan there.
 
-## Design (agreed)
+## Design
 
 ### Engine: llama.cpp RPC + Metal on every device
 
@@ -298,9 +298,9 @@ iOS app was dropped. Orchard aims at the devices people already carry:
 
 ### Roadmap
 
-1. **Proof of concept** ✅: build scripts, iOS worker app, Bonjour advert,
+1. **Proof of concept (done):** build scripts, iOS worker app, Bonjour advert,
    benchmarks.
-2. **Apps** ✅: Mac app (discover/scan/add, planner, server, chat, menu bar)
+2. **Apps (done):** Mac app (discover/scan/add, planner, server, chat, menu bar)
    and the redesigned worker app with chat.
 3. **Find the per-token overhead on the iPad:**
    - Add timestamps to the worker for receive → graph done → send.
@@ -310,7 +310,23 @@ iOS app was dropped. Orchard aims at the devices people already carry:
 5. **Pairing and IP allowlist.** Also a timeout on the worker for dead
    masters.
 
-## Quickstart
+## Download
+
+Prebuilt apps are on the [Releases](https://github.com/orailnoor/orchard/releases) page.
+
+- **Mac (Apple Silicon, macOS 14 or later):** `Orchard-macOS-<version>.zip`.
+  The app is ad-hoc signed, not notarized, so macOS blocks the first launch.
+  Right-click the app and choose Open, or run
+  `xattr -cr /Applications/Orchard.app`.
+- **iPhone and iPad (iOS 17 or later):** `OrchardWorker-iOS-<version>-unsigned.ipa`.
+  Install it with a sideloading tool such as AltStore or Sideloadly, or re-sign
+  it with your own Apple ID. The app asks for the `increased-memory-limit`
+  entitlement; without it (for example with a free Apple ID), iOS gives the
+  app less memory and the device holds fewer layers.
+
+Or build from source, below.
+
+## Build from source
 
 Requirements: Xcode, CMake + Ninja (`brew install cmake ninja`), XcodeGen
 (`brew install xcodegen`), and an Apple developer team for signing.
