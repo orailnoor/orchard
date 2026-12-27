@@ -24,7 +24,12 @@ class ModelsView extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         children: [
           Text('Models', style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
+          Text(
+            'Saved on this device, so they work offline.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 16),
           if (offline)
             const Text('Leave the direct network to download models.'),
           if (!library.initialized)
@@ -80,22 +85,44 @@ class _ModelRow extends StatelessWidget {
         child: Text(entry.received > 0 ? 'Resume' : 'Download'),
       ),
     };
-    return Card.outlined(
-      margin: const EdgeInsets.only(top: 12),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: theme.colorScheme.outlineVariant),
+        ),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(vertical: 16),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(model.name, style: theme.textTheme.titleMedium),
-            Text('${technical ? 'Q4_K_M · ' : ''}${formatBytes(model.bytes)}'),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(model.name, style: theme.textTheme.titleMedium),
+                      Text(
+                        '${technical ? 'Q4_K_M · ' : ''}${formatBytes(model.bytes)}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                ?action,
+              ],
+            ),
             if (status.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
                 status,
-                style: phase == DownloadPhase.failed
-                    ? TextStyle(color: theme.colorScheme.error)
-                    : null,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: phase == DownloadPhase.failed
+                      ? theme.colorScheme.error
+                      : null,
+                ),
               ),
             ],
             if (phase == DownloadPhase.downloading ||
@@ -106,7 +133,6 @@ class _ModelRow extends StatelessWidget {
                   value: phase == DownloadPhase.downloading ? progress : null,
                 ),
               ),
-            if (action != null) ...[const SizedBox(height: 8), action],
           ],
         ),
       ),
