@@ -14,6 +14,29 @@ discovery, placement and the speed work around it.
 > device. The worker app runs llama.cpp's RPC server on Metal. Pairing with an
 > allowlist isn't built yet: use it on networks you trust.
 
+## Any device as master or worker
+
+[`apps/mesh`](apps/mesh) is one app for Android, Mac, Windows, iPhone and iPad.
+Every copy can be the **Host** (the master: it opens the model and runs the
+prompt) or a **Worker** (it lends its CPU or GPU). Switch roles at the top of
+the window.
+
+| Device | Master | Worker | Creates a direct network | Joins a direct network |
+|---|:---:|:---:|:---:|:---:|
+| Android | ✓ | ✓ | ✓ | ✓ |
+| Windows | ✓ | ✓ | ✓ | ✓ |
+| Mac | ✓ | ✓ | – | ✓ |
+| iPhone, iPad | ✓ | ✓ | – | ✓ (from Settings) |
+
+A direct network links devices without a router. The device that creates it can
+have either role. Two Macs can't create one, so link them over Wi-Fi, Ethernet
+or Apple peer-to-peer Wi-Fi.
+
+Devices running `apps/mesh` pair only with each other. They use a different
+llama.cpp version and an encrypted, authenticated protocol, so they can't join
+a cluster run by the Mac app in `apps/mac`, described below. See the
+[app's README](apps/mesh/README.md) for setup and builds.
+
 ## Proof-of-concept results
 
 Hardware:

@@ -1,0 +1,96 @@
+name: Build Orchard Mesh for Windows
+on:
+  workflow_dispatch:
+  # Manual runs need this file on main, so build the branch on push until then.
+  push:
+    branches: [any-device-any-role]
+    paths: ['apps/mesh/**', '.github/workflows/mesh-windows.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/mesh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Flutter
+        run: |
+          $sdk = Join-Path $env:RUNNER_TEMP flutter
+          git clone --depth 1 --branch 3.44.4 https://github.com/flutter/flutter.git $sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$sdk\bin" >> $env:GITHUB_PATH
+      - name: Build x64 app
+        run: |
+          flutter --version
+          flutter config --enable-windows-desktop --no-analytics
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Bundle and launch-check the app
+        run: |
+          $version = [regex]::Match((Get-Content pubspec.yaml -Raw), '(?m)^version:\s+([0-9.]+)').Groups[1].Value
+          if (!$version) { throw 'Cannot read application version.' }
+          $release = (Resolve-Path build/windows/x64/runner/Release).Path
+          foreach ($name in @('orchard_mesh.exe', 'flutter_windows.dll', 'data/flutter_assets')) {
+            if (!(Test-Path (Join-Path $release $name))) { throw "Missing bundle entry: $name" }
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$install) { throw 'Visual C++ installation was not found.' }
+          $crt = Get-ChildItem (Join-Path $install 'VC/Redist/MSVC') -Directory -Recurse -Filter 'Microsoft.VC*.CRT' |
+            Where-Object { $_.Parent.Name -eq 'x64' -and (Test-Path (Join-Path $_.FullName 'vcruntime140.dll')) } |
+            Sort-Object { (Get-Item (Join-Path $_.FullName 'vcruntime140.dll')).VersionInfo.FileVersionRaw } -Descending |
+            Select-Object -First 1
+          if (!$crt) { throw 'Visual C++ runtime files were not found.' }
+          Copy-Item (Join-Path $crt.FullName '*.dll') $release
+          $app = Start-Process (Join-Path $release 'orchard_mesh.exe') -WorkingDirectory $release -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            $app.Refresh()
+            if ($app.HasExited) { throw "Orchard Mesh exited at launch (code $($app.ExitCode))." }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
+          $dist = New-Item -ItemType Directory -Force dist
+          Compress-Archive -Path "$release\*" -DestinationPath (Join-Path $dist.FullName "Orchard-Mesh-$version-Windows-x64.zip")
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+          "APP_BUNDLE=$release" >> $env:GITHUB_ENV
+          "APP_DIST=$($dist.FullName)" >> $env:GITHUB_ENV
+      - name: Compile installer
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & $compiler "/DAppVersion=$env:APP_VERSION" "/DAppBundle=$env:APP_BUNDLE" "/DAppDist=$env:APP_DIST" windows/installer/orchard-mesh.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install and check the packaged app
+        run: |
+          $installer = Join-Path $env:APP_DIST "Orchard-Mesh-$env:APP_VERSION-Windows-x64-Setup.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP orchard-mesh-installed
+          $setup = Start-Process $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $installDir + '"')) -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with code $($setup.ExitCode)." }
+          $app = Start-Process (Join-Path $installDir 'orchard_mesh.exe') -WorkingDirectory $installDir -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            $app.Refresh()
+            if ($app.HasExited) { throw "Installed app exited with code $($app.ExitCode)." }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: orchard-mesh-windows-x64
+          path: apps/mesh/dist/*
+          if-no-files-found: error
