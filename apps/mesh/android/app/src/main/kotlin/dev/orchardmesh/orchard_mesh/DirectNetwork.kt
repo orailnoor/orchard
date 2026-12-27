@@ -25,7 +25,11 @@ private typealias NetworkReply = (Any?, String?) -> Unit
 /** Hosts a Wi-Fi Direct group that non-Android devices join as normal WPA2
  * Wi-Fi, or joins a network hosted by another Orchard Mesh device. */
 class DirectNetwork(private val activity: Activity, private val onLost: () -> Unit) {
-    companion object { const val PERMISSION = 41765 }
+    companion object {
+        const val PERMISSION = 41765
+        // Matches the names chosen in direct_network.dart.
+        private const val PREFIX = "DIRECT-OM-"
+    }
 
     private val handler = Handler(activity.mainLooper)
     private val p2p = activity.getSystemService(WifiP2pManager::class.java)
@@ -108,17 +112,44 @@ class DirectNetwork(private val activity: Activity, private val onLost: () -> Un
         }, 20000)
         wifi.requestGroupInfo(link) { existing ->
             if (pending !== reply) return@requestGroupInfo
-            if (existing != null) {
-                finish(error = "Leave the other Wi-Fi Direct group first.")
-            } else {
-                startGroup(wifi, link, name, password, reply, prefer5GHz = true)
+            val start = { startGroup(wifi, link, name, password, reply, channelChoices()) }
+            when {
+                existing == null -> start()
+                // Android keeps a group running after the app is killed.
+                existing.isGroupOwner && existing.networkName?.startsWith(PREFIX) == true ->
+                    wifi.removeGroup(link, object : WifiP2pManager.ActionListener {
+                        // Removal finishes shortly after it is accepted.
+                        override fun onSuccess() {
+                            handler.postDelayed({ if (pending === reply) start() }, 1000)
+                        }
+                        override fun onFailure(reason: Int) {
+                            if (pending === reply) finish(error =
+                                "Could not close the previous network ($reason). Turn Wi-Fi off and on.")
+                        }
+                    })
+                else -> finish(error = "Leave the other Wi-Fi Direct group first.")
             }
         }
     }
 
+    // Most phones have one 5 GHz radio. If the router uses another 5 GHz channel
+    // the radio alternates between the two, which adds tens of milliseconds to
+    // every round trip. Share the router's channel, then fall back by band.
+    private fun channelChoices(): List<Int> {
+        if (Build.VERSION.SDK_INT < 29) return listOf(0)
+        val wifi = activity.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        @Suppress("DEPRECATION")
+        val current = wifi?.connectionInfo?.frequency ?: 0
+        return listOfNotNull(
+            current.takeIf { it in 5000..5895 },
+            WifiP2pConfig.GROUP_OWNER_BAND_5GHZ,
+            WifiP2pConfig.GROUP_OWNER_BAND_AUTO
+        )
+    }
+
     private fun startGroup(
         wifi: WifiP2pManager, link: WifiP2pManager.Channel, name: String, password: String,
-        reply: NetworkReply, prefer5GHz: Boolean
+        reply: NetworkReply, choices: List<Int>
     ) {
         val listener = object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
@@ -132,8 +163,8 @@ class DirectNetwork(private val activity: Activity, private val onLost: () -> Un
             }
             override fun onFailure(reason: Int) {
                 if (pending !== reply) return
-                if (prefer5GHz && Build.VERSION.SDK_INT >= 29) {
-                    startGroup(wifi, link, name, password, reply, prefer5GHz = false)
+                if (choices.size > 1 && Build.VERSION.SDK_INT >= 29) {
+                    startGroup(wifi, link, name, password, reply, choices.drop(1))
                 } else {
                     finish(error = "Could not create the network ($reason). Turn on Wi-Fi and Location.")
                 }
@@ -141,10 +172,12 @@ class DirectNetwork(private val activity: Activity, private val onLost: () -> Un
         }
         try {
             if (Build.VERSION.SDK_INT >= 29) {
-                val band = if (prefer5GHz) WifiP2pConfig.GROUP_OWNER_BAND_5GHZ
-                    else WifiP2pConfig.GROUP_OWNER_BAND_AUTO
-                val config = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(password)
-                    .setGroupOperatingBand(band).build()
+                val builder = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(password)
+                val choice = choices.first()
+                // Frequencies are in MHz. Band constants are single digits.
+                if (choice > 1000) builder.setGroupOperatingFrequency(choice)
+                else builder.setGroupOperatingBand(choice)
+                val config = builder.build()
                 wifi.createGroup(link, config, listener)
             } else {
                 wifi.createGroup(link, listener)
