@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 /// One colour per device. The same colour marks a device in the layer strip
 /// and in the device list, so the strip can be read without a legend.
@@ -50,28 +51,30 @@ const _darkDevices = DeviceColors(Color(0xff63c791), [
 
 ThemeData orchardTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
-  final ink = dark ? const Color(0xffe8ede9) : const Color(0xff16201a);
-  final muted = dark ? const Color(0xffa3b0a7) : const Color(0xff55635a);
-  final line = dark ? const Color(0xff2c3630) : const Color(0xffdce3dd);
+  final ink = dark ? const Color(0xffedf2ee) : const Color(0xff131a15);
+  final muted = dark ? const Color(0xff9daba2) : const Color(0xff58655c);
+  final line = dark ? const Color(0xff26302a) : const Color(0xffe1e6e1);
   final scheme =
       ColorScheme.fromSeed(
         seedColor: const Color(0xff1f7a50),
         brightness: brightness,
       ).copyWith(
-        primary: dark ? const Color(0xff63c791) : const Color(0xff1b6d47),
+        primary: dark ? const Color(0xff74d6a2) : const Color(0xff17603d),
         onPrimary: dark ? const Color(0xff06251a) : Colors.white,
-        surface: dark ? const Color(0xff131815) : const Color(0xfffcfdfc),
+        surface: dark ? const Color(0xff0e120f) : const Color(0xfff6f8f6),
         onSurface: ink,
         onSurfaceVariant: muted,
         surfaceContainerLow: dark
-            ? const Color(0xff191f1b)
-            : const Color(0xfff2f5f2),
+            ? const Color(0xff0a0d0b)
+            : const Color(0xffeef1ee),
+        // Cards and the message box sit above the page.
+        surfaceContainerLowest: dark ? const Color(0xff161c18) : Colors.white,
         surfaceContainer: dark
-            ? const Color(0xff202823)
-            : const Color(0xffebf0ec),
+            ? const Color(0xff1e2621)
+            : const Color(0xffedf1ed),
         surfaceContainerHigh: dark
-            ? const Color(0xff28312b)
-            : const Color(0xffe2e9e4),
+            ? const Color(0xff28322c)
+            : const Color(0xffe0e7e1),
         outline: dark ? const Color(0xff7d8b82) : const Color(0xff748279),
         outlineVariant: line,
       );
@@ -79,15 +82,15 @@ ThemeData orchardTheme(Brightness brightness) {
   final plain = base.textTheme.apply(bodyColor: ink, displayColor: ink);
   final text = plain.copyWith(
     headlineMedium: plain.headlineMedium?.copyWith(
-      fontSize: 28,
-      height: 1.2,
-      letterSpacing: -0.5,
-      fontWeight: FontWeight.w600,
+      fontSize: 30,
+      height: 1.15,
+      letterSpacing: -0.8,
+      fontWeight: FontWeight.w700,
     ),
     headlineSmall: plain.headlineSmall?.copyWith(
-      fontSize: 22,
+      fontSize: 21,
       height: 1.25,
-      letterSpacing: -0.3,
+      letterSpacing: -0.4,
       fontWeight: FontWeight.w600,
     ),
     titleLarge: plain.titleLarge?.copyWith(
@@ -134,12 +137,12 @@ ThemeData orchardTheme(Brightness brightness) {
     ),
   );
   final corner = RoundedRectangleBorder(
-    borderRadius: BorderRadius.circular(10),
+    borderRadius: BorderRadius.circular(12),
   );
-  const padding = EdgeInsets.symmetric(horizontal: 16, vertical: 11);
+  const padding = EdgeInsets.symmetric(horizontal: 18, vertical: 13);
   OutlineInputBorder field(Color color, [double width = 1]) =>
       OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide(color: color, width: width),
       );
 
@@ -161,7 +164,7 @@ ThemeData orchardTheme(Brightness brightness) {
         shape: corner,
         padding: padding,
         foregroundColor: ink,
-        backgroundColor: scheme.surface,
+        backgroundColor: scheme.surfaceContainerLowest,
         side: BorderSide(
           color: dark ? const Color(0xff3a463f) : const Color(0xffcdd6cf),
         ),
@@ -175,33 +178,27 @@ ThemeData orchardTheme(Brightness brightness) {
         textStyle: text.labelLarge,
       ),
     ),
-    segmentedButtonTheme: SegmentedButtonThemeData(
-      style: ButtonStyle(
-        shape: WidgetStatePropertyAll(corner),
-        side: WidgetStatePropertyAll(BorderSide(color: line)),
-        textStyle: WidgetStatePropertyAll(text.labelLarge),
-        // The current choice stays visible while it cannot be changed.
-        backgroundColor: WidgetStateProperty.resolveWith(
-          (states) => !states.contains(WidgetState.selected)
-              ? scheme.surface
-              : states.contains(WidgetState.disabled)
-              ? scheme.surfaceContainerHigh
-              : scheme.primary,
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: scheme.surfaceContainerLowest,
+      indicatorColor: scheme.primary.withValues(alpha: dark ? 0.2 : 0.13),
+      elevation: 0,
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => text.labelMedium?.copyWith(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: states.contains(WidgetState.selected) ? scheme.primary : muted,
         ),
-        foregroundColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? states.contains(WidgetState.disabled)
-                    ? ink
-                    : scheme.onPrimary
-              : states.contains(WidgetState.disabled)
-              ? muted.withValues(alpha: 0.6)
-              : muted,
+      ),
+      iconTheme: WidgetStateProperty.resolveWith(
+        (states) => IconThemeData(
+          size: 23,
+          color: states.contains(WidgetState.selected) ? scheme.primary : muted,
         ),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: scheme.surface,
+      fillColor: scheme.surfaceContainerLowest,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       hintStyle: text.bodyMedium?.copyWith(color: muted),
       border: field(line),
@@ -221,16 +218,10 @@ ThemeData orchardTheme(Brightness brightness) {
       collapsedIconColor: muted,
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: scheme.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      backgroundColor: scheme.surfaceContainerLowest,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       titleTextStyle: text.headlineSmall,
-    ),
-    bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: scheme.surface,
-      constraints: const BoxConstraints(maxWidth: 680),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
     ),
     switchTheme: SwitchThemeData(
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
@@ -314,36 +305,32 @@ class MarkPainter extends CustomPainter {
 
 typedef LayerShare = ({String name, int layers, Color color});
 
-/// Every layer of the model as one cell, coloured by the device holding it.
-/// While the model runs, a highlight follows the path each token takes.
-class LayerStrip extends StatefulWidget {
-  const LayerStrip({
+/// Repeats an animation while the model runs, unless motion is turned off.
+class RunAnimation extends StatefulWidget {
+  const RunAnimation({
     super.key,
-    required this.shares,
-    this.running = false,
-    this.height = 24,
+    required this.running,
+    required this.period,
+    required this.builder,
   });
-  final List<LayerShare> shares;
   final bool running;
-  final double height;
+  final Duration period;
+  final Widget Function(Animation<double> animation) builder;
 
   @override
-  State<LayerStrip> createState() => _LayerStripState();
+  State<RunAnimation> createState() => _RunAnimationState();
 }
 
-class _LayerStripState extends State<LayerStrip>
+class _RunAnimationState extends State<RunAnimation>
     with SingleTickerProviderStateMixin {
-  late final _sweep = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1600),
-  );
+  late final _loop = AnimationController(vsync: this, duration: widget.period);
 
   void _update() {
     final run = widget.running && !MediaQuery.disableAnimationsOf(context);
-    if (run && !_sweep.isAnimating) {
-      _sweep.repeat();
-    } else if (!run && _sweep.isAnimating) {
-      _sweep
+    if (run && !_loop.isAnimating) {
+      _loop.repeat();
+    } else if (!run && _loop.isAnimating) {
+      _loop
         ..stop()
         ..value = 0;
     }
@@ -356,26 +343,46 @@ class _LayerStripState extends State<LayerStrip>
   }
 
   @override
-  void didUpdateWidget(LayerStrip old) {
+  void didUpdateWidget(RunAnimation old) {
     super.didUpdateWidget(old);
     _update();
   }
 
   @override
   void dispose() {
-    _sweep.dispose();
+    _loop.dispose();
     super.dispose();
   }
 
   @override
+  Widget build(BuildContext context) =>
+      RepaintBoundary(child: widget.builder(_loop));
+}
+
+/// Every layer of the model as one cell, coloured by the device holding it.
+/// While the model runs, a highlight follows the path each token takes.
+class LayerStrip extends StatelessWidget {
+  const LayerStrip({
+    super.key,
+    required this.shares,
+    this.running = false,
+    this.height = 24,
+  });
+  final List<LayerShare> shares;
+  final bool running;
+  final double height;
+
+  @override
   Widget build(BuildContext context) => Semantics(
-    label: widget.shares
+    label: shares
         .map((share) => '${share.name}: ${layerCount(share.layers)}')
         .join(', '),
-    child: RepaintBoundary(
-      child: CustomPaint(
-        size: Size(double.infinity, widget.height),
-        painter: _StripPainter(widget.shares, widget.running, _sweep),
+    child: RunAnimation(
+      running: running,
+      period: const Duration(milliseconds: 1600),
+      builder: (sweep) => CustomPaint(
+        size: Size(double.infinity, height),
+        painter: _StripPainter(shares, running, sweep),
       ),
     ),
   );
@@ -424,46 +431,588 @@ class _StripPainter extends CustomPainter {
 
 String layerCount(int layers) => '$layers ${layers == 1 ? 'layer' : 'layers'}';
 
-/// A titled group. Spacing separates groups, so they need no boxes.
-class Section extends StatelessWidget {
-  const Section({
+/// A raised card.
+class Panel extends StatelessWidget {
+  const Panel({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(20),
+    this.onTap,
+    this.selected = false,
+  });
+  final Widget child;
+  final EdgeInsets padding;
+  final VoidCallback? onTap;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(18);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: colors.brightness == Brightness.dark
+            ? null
+            : const [
+                BoxShadow(
+                  color: Color(0x0a10301c),
+                  blurRadius: 2,
+                  offset: Offset(0, 1),
+                ),
+                BoxShadow(
+                  color: Color(0x0d10301c),
+                  blurRadius: 20,
+                  spreadRadius: -6,
+                  offset: Offset(0, 8),
+                ),
+              ],
+      ),
+      child: Material(
+        color: colors.surfaceContainerLowest,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(
+            color: selected ? colors.primary : colors.outlineVariant,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
+        ),
+      ),
+    );
+  }
+}
+
+/// A tinted square holding an icon, used for devices, models and actions.
+class Glyph extends StatelessWidget {
+  const Glyph(this.icon, {super.key, this.color, this.size = 42});
+  final IconData icon;
+  final Color? color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = color ?? Theme.of(context).colorScheme.primary;
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: tint.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(size * 0.29),
+        ),
+        child: Icon(icon, color: tint, size: size * 0.52),
+      ),
+    );
+  }
+}
+
+/// A page with a large title, an optional main action, and scrolling content.
+class PageLayout extends StatelessWidget {
+  const PageLayout({
     super.key,
     required this.title,
     required this.children,
-    this.trailing,
+    this.subtitle,
+    this.action,
   });
   final String title;
-  final Widget? trailing;
+  final String? subtitle;
+  final Widget? action;
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
-    final heading = Semantics(
-      header: true,
-      child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+    final theme = Theme.of(context);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final roomy = box.maxWidth >= 600;
+        final edge = roomy ? 32.0 : 18.0;
+        final side = box.maxWidth > 760 + edge * 2
+            ? (box.maxWidth - 760) / 2
+            : edge;
+        final heading = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(title, style: theme.textTheme.headlineMedium),
+            ),
+            if (subtitle case final text?) ...[
+              const SizedBox(height: 6),
+              Text(
+                text,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        );
+        // Large text needs the action on a line of its own.
+        final stacked =
+            MediaQuery.textScalerOf(context).scale(14) > 19 ||
+            box.maxWidth < 500;
+        return ListView(
+          // A phone's number pad has no key that closes it.
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.fromLTRB(side, roomy ? 32 : 20, side, 32),
+          children: [
+            if (stacked) ...[
+              heading,
+              if (action case final button?) ...[
+                const SizedBox(height: 16),
+                Align(alignment: Alignment.centerLeft, child: button),
+              ],
+            ] else
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: heading),
+                  if (action case final button?) ...[
+                    const SizedBox(width: 24),
+                    button,
+                  ],
+                ],
+              ),
+            const SizedBox(height: 24),
+            ...children,
+          ],
+        );
+      },
     );
-    // Large text needs the action on a line of its own.
-    final stacked = MediaQuery.textScalerOf(context).scale(14) > 21;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (stacked) ...[
-          heading,
-          if (trailing case final action?)
-            Align(alignment: Alignment.centerLeft, child: action),
-        ] else
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 40),
+  }
+}
+
+/// The heading of a group of cards.
+class GroupTitle extends StatelessWidget {
+  const GroupTitle(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(2, 28, 2, 12),
+    child: Semantics(
+      header: true,
+      child: Text(text, style: Theme.of(context).textTheme.titleLarge),
+    ),
+  );
+}
+
+typedef MeshNode = ({String name, String detail, IconData icon, Color color});
+
+/// The devices in the order each token passes through them.
+class MeshMap extends StatelessWidget {
+  const MeshMap({
+    super.key,
+    required this.nodes,
+    this.running = false,
+    this.ghost = false,
+    this.onAdd,
+  });
+  final List<MeshNode> nodes;
+  final bool running;
+
+  /// Adds an empty place for a device that could join.
+  final bool ghost;
+  final VoidCallback? onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final count = nodes.length + (ghost ? 1 : 0);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final pitch = box.maxWidth / count;
+        final size = (pitch * 0.5).clamp(18.0, 64.0);
+        final labels =
+            pitch >= 96 && MediaQuery.textScalerOf(context).scale(14) <= 19;
+        return RunAnimation(
+          running: running,
+          period: Duration(milliseconds: 700 + 500 * count),
+          builder: (flow) => CustomPaint(
+            painter: _LinkPainter(
+              nodes: nodes,
+              count: count,
+              size: size,
+              running: running,
+              idle: colors.outline,
+              flow: flow,
+            ),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: heading),
-                ?trailing,
+                for (final node in nodes)
+                  Expanded(
+                    // The device list says the same in words.
+                    child: ExcludeSemantics(
+                      child: Column(
+                        children: [
+                          Container(
+                            width: size,
+                            height: size,
+                            decoration: BoxDecoration(
+                              color: Color.alphaBlend(
+                                node.color.withValues(alpha: 0.16),
+                                colors.surfaceContainerLowest,
+                              ),
+                              border: Border.all(
+                                color: node.color.withValues(alpha: 0.55),
+                                width: 1.5,
+                              ),
+                              borderRadius: BorderRadius.circular(size * 0.3),
+                            ),
+                            child: Icon(
+                              node.icon,
+                              color: node.color,
+                              size: size * 0.46,
+                            ),
+                          ),
+                          if (labels) ...[
+                            const SizedBox(height: 10),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              child: Text(
+                                node.name,
+                                maxLines: 2,
+                                textAlign: TextAlign.center,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall,
+                              ),
+                            ),
+                            Text(
+                              node.detail,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                if (ghost)
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Material(
+                          type: MaterialType.transparency,
+                          child: Semantics(
+                            container: true,
+                            label: 'Add another device',
+                            button: true,
+                            child: InkWell(
+                              onTap: onAdd,
+                              borderRadius: BorderRadius.circular(size * 0.3),
+                              child: SizedBox(
+                                width: size,
+                                height: size,
+                                child: Icon(
+                                  Icons.add_rounded,
+                                  color: colors.primary,
+                                  size: size * 0.42,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (labels) ...[
+                          const SizedBox(height: 10),
+                          ExcludeSemantics(
+                            child: Text(
+                              'Another device',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),
-        const SizedBox(height: 4),
-        ...children,
-      ],
+        );
+      },
+    );
+  }
+}
+
+class _LinkPainter extends CustomPainter {
+  _LinkPainter({
+    required this.nodes,
+    required this.count,
+    required this.size,
+    required this.running,
+    required this.idle,
+    required this.flow,
+  }) : super(repaint: flow);
+  final List<MeshNode> nodes;
+  final int count;
+  final double size;
+  final bool running;
+  final Color idle;
+  final Animation<double> flow;
+
+  @override
+  void paint(Canvas canvas, Size box) {
+    final pitch = box.width / count;
+    final y = size / 2;
+    final line = Paint()
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i + 1 < count; i++) {
+      final from = pitch * (i + 0.5) + size / 2 + 8;
+      final to = pitch * (i + 1.5) - size / 2 - 8;
+      if (to <= from) continue;
+      final open = i + 1 >= nodes.length;
+      final start = nodes[i].color;
+      final end = open ? idle : nodes[i + 1].color;
+      for (var x = from; x <= to; x += 7) {
+        final t = (x - from) / (to - from);
+        line.color = Color.lerp(
+          start,
+          end,
+          t,
+        )!.withValues(alpha: open ? 0.45 : 0.7);
+        canvas.drawLine(Offset(x, y), Offset(x + 1.5, y), line);
+      }
+      if (!running || !flow.isAnimating || open) continue;
+      // One token travels along each link in turn.
+      final step = flow.value * (nodes.length - 1) - i;
+      if (step < 0 || step > 1) continue;
+      final at = Offset(from + (to - from) * step, y);
+      final color = Color.lerp(start, end, step)!;
+      canvas
+        ..drawCircle(at, 9, Paint()..color = color.withValues(alpha: 0.22))
+        ..drawCircle(at, 4.5, Paint()..color = color);
+    }
+    if (count > nodes.length) {
+      // The empty place has a dashed outline.
+      final outline = Path()
+        ..addRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset(pitch * (count - 0.5), y),
+              width: size - 2,
+              height: size - 2,
+            ),
+            Radius.circular(size * 0.3),
+          ),
+        );
+      final dash = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = idle.withValues(alpha: 0.6);
+      for (final metric in outline.computeMetrics()) {
+        for (var d = 0.0; d < metric.length; d += 9) {
+          canvas.drawPath(metric.extractPath(d, d + 5), dash);
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LinkPainter old) => true;
+}
+
+/// A setting that is on or off, with the platform's own switch.
+class Toggle extends StatelessWidget {
+  const Toggle({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+    this.subtitle,
+  });
+  final Widget title;
+  final Widget? subtitle;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Theme(
+      data: theme.copyWith(
+        highlightColor: Colors.transparent,
+        splashFactory: NoSplash.splashFactory,
+        focusColor: colors.primary.withValues(alpha: 0.07),
+      ),
+      child: _Bleed(
+        10,
+        child: SwitchListTile.adaptive(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          hoverColor: Colors.transparent,
+          activeTrackColor: colors.primary,
+          activeThumbColor: theme.brightness == Brightness.dark
+              ? colors.onPrimary
+              : Colors.white,
+          title: title,
+          subtitle: subtitle,
+          value: value,
+          onChanged: onChanged,
+        ),
+      ),
+    );
+  }
+}
+
+/// Lets a highlight reach past the text it surrounds, which stays aligned.
+class _Bleed extends SingleChildRenderObjectWidget {
+  const _Bleed(this.extent, {required super.child});
+  final double extent;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderBleed(extent);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderBleed object) =>
+      object.extent = extent;
+}
+
+class _RenderBleed extends RenderShiftedBox {
+  _RenderBleed(this._extent) : super(null);
+  double _extent;
+  set extent(double value) {
+    if (value == _extent) return;
+    _extent = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void performLayout() {
+    child!.layout(
+      BoxConstraints.tightFor(width: constraints.maxWidth + _extent * 2),
+      parentUsesSize: true,
+    );
+    (child!.parentData! as BoxParentData).offset = Offset(-_extent, 0);
+    size = constraints.constrain(
+      Size(constraints.maxWidth, child!.size.height),
+    );
+  }
+}
+
+/// A short state with a coloured dot.
+class StatusPill extends StatelessWidget {
+  const StatusPill(this.text, {super.key, required this.color});
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: ShapeDecoration(
+      color: color.withValues(alpha: 0.13),
+      shape: const StadiumBorder(),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(10, 5, 12, 5),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// A row in the desktop and tablet sidebar.
+class NavItem extends StatelessWidget {
+  const NavItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.active = false,
+  });
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  /// Marks a page where something is running.
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final color = selected ? colors.primary : colors.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Material(
+          color: selected
+              ? colors.primary.withValues(alpha: 0.11)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              child: Row(
+                children: [
+                  Icon(icon, size: 20, color: color),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: selected ? colors.primary : colors.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (active)
+                    Semantics(
+                      label: 'Running',
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: DeviceColors.of(context).worker(0),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -481,7 +1030,7 @@ class NoticeBar extends StatelessWidget {
       liveRegion: true,
       child: Material(
         color: colors.errorContainer,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
           child: Row(

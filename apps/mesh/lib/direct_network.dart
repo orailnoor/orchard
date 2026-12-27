@@ -21,7 +21,7 @@ class DirectNetwork {
 
   static const _channel = MethodChannel('orchard_mesh/direct_network');
   static const manualHelp =
-      'Join it from this device\'s Wi-Fi settings, then choose "Already joined".';
+      'Join it from this device\'s Wi-Fi settings, then choose "Find joined network".';
 
   static bool get canCreate => Platform.isAndroid || Platform.isWindows;
   static bool get canJoin =>

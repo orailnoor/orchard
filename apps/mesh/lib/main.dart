@@ -40,6 +40,20 @@ class OrchardMeshApp extends StatelessWidget {
   }
 }
 
+enum _Page {
+  chat('Chat', Icons.chat_bubble_rounded),
+  models('Models', Icons.layers_rounded),
+  devices('Devices', Icons.devices_rounded),
+  worker('Worker', Icons.memory_rounded),
+  settings('Settings', Icons.tune_rounded);
+
+  const _Page(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+const _emptyPrompt = 'Type a message';
+
 typedef _Split = ({Map<String?, int> layers, int missing});
 
 class _Peer {
@@ -70,8 +84,9 @@ class ClusterScreen extends StatefulWidget {
 class _ClusterScreenState extends State<ClusterScreen>
     with WidgetsBindingObserver {
   final _prompt = TextEditingController();
+  final _promptFocus = FocusNode();
   final _context = TextEditingController(text: '2048');
-  final _limit = TextEditingController(text: '128');
+  final _limit = TextEditingController(text: '1024');
   final _hostWeight = TextEditingController(text: '2');
   final _outputScroll = ScrollController();
   final _peers = <_Peer>[];
@@ -85,7 +100,7 @@ class _ClusterScreenState extends State<ClusterScreen>
   bool _readingModel = false;
   bool _autoPlacement = true;
   String? _error;
-  bool _workerRole = false;
+  _Page _page = _Page.chat;
   bool _working = false;
   bool _stopRequested = false;
   bool _changingWorker = false;
@@ -103,13 +118,10 @@ class _ClusterScreenState extends State<ClusterScreen>
   String _output = '';
   String? _asked;
 
-  /// On a phone the answer replaces the setup until the person returns to it.
-  bool _showSetup = true;
-
   /// Whether new text keeps the view at the end of the answer.
   bool _follow = true;
 
-  // Shared by both layouts, so resizing keeps the scroll position and typing.
+  // Shared by all layouts, so resizing keeps the scroll position and typing.
   final _answerKey = GlobalKey();
   final _composerKey = GlobalKey();
   String? _stage;
@@ -196,6 +208,7 @@ class _ClusterScreenState extends State<ClusterScreen>
     });
     unawaited(_models.initialize());
     unawaited(_loadWorkerName());
+    unawaited(_loadMemory());
     try {
       _hostBackend = computeDevice();
     } catch (_) {
@@ -220,6 +233,7 @@ class _ClusterScreenState extends State<ClusterScreen>
       unawaited(DirectWifi.dispose());
     _models.dispose();
     _prompt.dispose();
+    _promptFocus.dispose();
     _context.dispose();
     _limit.dispose();
     _hostWeight.dispose();
@@ -262,23 +276,6 @@ class _ClusterScreenState extends State<ClusterScreen>
     }
   }
 
-  Future<void> _openModels() async {
-    final chosen = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: 0.82,
-        child: ModelsView(
-          library: _models,
-          technical: _technical,
-          offline: Platform.isAndroid && _network?.isHub == false,
-        ),
-      ),
-    );
-    if (mounted && !_busy && chosen != null) await _selectModel(chosen);
-  }
-
   Future<void> _selectModel(String path) async {
     await _unload();
     if (!mounted || _busy) return;
@@ -299,7 +296,7 @@ class _ClusterScreenState extends State<ClusterScreen>
     if (!mounted || _model != path) return;
     setState(() {
       _modelInfo = info;
-      _hostMemory = available;
+      if (available > 0) _hostMemory = available;
       _readingModel = false;
     });
   }
@@ -408,10 +405,10 @@ class _ClusterScreenState extends State<ClusterScreen>
   Future<void> _addWorker() async {
     final code = await _ask(
       title: 'Add a device',
-      label: 'Six-digit pairing code',
+      label: 'Pairing number',
       description: _direct
           ? DirectWifi.help
-          : 'On the other device, open Orchard Mesh, select Worker, and tap Start worker. Enter the code shown there.',
+          : 'On the other device, open Orchard Mesh, choose Worker, and tap Start worker. Enter the number shown there.',
       action: 'Connect',
       numericCode: true,
     );
@@ -557,6 +554,15 @@ class _ClusterScreenState extends State<ClusterScreen>
     }
   }
 
+  Future<void> _loadMemory() async {
+    try {
+      final available = await Isolate.run(availableComputeMemory);
+      if (mounted && _hostMemory == 0) setState(() => _hostMemory = available);
+    } catch (_) {
+      // The size of a model still shows without a memory estimate.
+    }
+  }
+
   Future<void> _loadWorkerName() async {
     final label = await defaultDeviceLabel();
     String? saved;
@@ -574,9 +580,9 @@ class _ClusterScreenState extends State<ClusterScreen>
 
   Future<void> _renameWorker() async {
     final name = await _ask(
-      title: 'Worker name',
-      label: 'Device name',
-      description: 'The host sees this name when pairing.',
+      title: 'Device name',
+      label: 'Name',
+      description: 'Your other devices show this name.',
       action: 'Save',
       initial: _workerName,
     );
@@ -620,6 +626,8 @@ class _ClusterScreenState extends State<ClusterScreen>
           });
         }
       } else {
+        // A device either runs a model or lends itself, never both at once.
+        await _unload();
         final started = await Worker.start(
           _workerName,
           await Isolate.run(computeDevice),
@@ -700,14 +708,15 @@ class _ClusterScreenState extends State<ClusterScreen>
         ];
 
   String? _runIssue(Placement? automatic, List<_Peer> workers) {
+    if (_worker != null) {
+      return 'This device is a worker now. Stop the worker to chat here.';
+    }
     if (_model == null) return 'Choose a model to get started';
     if (_readingModel) return 'Checking the model…';
     final context = int.tryParse(_context.text.trim()) ?? 0;
     final limit = int.tryParse(_limit.text.trim()) ?? 0;
     if (context < 256 || context > 32768 || limit < 1 || limit >= context) {
-      return _technical
-          ? 'Set context to 256–32768 and output below context in Model settings.'
-          : 'Open Technical details to fix the model settings.';
+      return 'In Settings, set context to 256–32768 and output below it.';
     }
     if (automatic != null && !automatic.fits) {
       return 'This model may need more memory. Add a device or choose a smaller model.';
@@ -717,18 +726,16 @@ class _ClusterScreenState extends State<ClusterScreen>
         return 'Checking the connection to ${peer.pairing.name}…';
       }
       if (peer.selected == null) {
-        return 'Open ${peer.pairing.name} and tap Check connection.';
+        return 'Check the connection to ${peer.pairing.name} in Devices.';
       }
     }
     try {
       _runWeights(automatic, workers);
     } on FormatException catch (error) {
-      return _technical
-          ? error.message
-          : 'Open Technical details to fix the device settings.';
+      return '${error.message} Change it in Settings.';
     }
     final prompt = _prompt.text.trim();
-    if (prompt.isEmpty) return 'Type a message to run the model';
+    if (prompt.isEmpty) return _emptyPrompt;
     if (prompt.contains('\u0000') || prompt.length > 100000) {
       return 'Shorten your message or remove unsupported characters.';
     }
@@ -889,7 +896,13 @@ class _ClusterScreenState extends State<ClusterScreen>
             });
           case Finished(:final cancelled):
             completed = !cancelled;
-            setState(() => _stage = cancelled ? 'Stopped' : 'Complete');
+            setState(
+              () => _stage = cancelled
+                  ? 'Stopped'
+                  : _tokens >= limit
+                  ? 'Length limit'
+                  : 'Complete',
+            );
         }
       }
     } catch (error) {
@@ -937,245 +950,319 @@ class _ClusterScreenState extends State<ClusterScreen>
     }
   }
 
+  void _go(_Page page) {
+    if (page == _page) return;
+    setState(() => _page = page);
+    if (page == _Page.chat) _scrollToEnd();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final plan = _workerRole ? null : _placement();
+    final plan = _placement();
     final automatic = _autoPlacement ? plan : null;
     final participants = _participants(automatic);
-    final issue = _workerRole || _working
-        ? null
-        : _runIssue(automatic, participants);
-    final split = _workerRole
-        ? (layers: const <String?, int>{}, missing: 0)
-        : _split(automatic, participants);
+    final issue = _working ? null : _runIssue(automatic, participants);
+    final split = _split(automatic, participants);
     // The Mac window has no title bar of its own, so leave room for its buttons.
     final titleBar = Platform.isMacOS ? 28.0 : 0.0;
-    return Scaffold(
-      body: LayoutBuilder(
-        builder: (context, viewport) => viewport.maxWidth >= 800
-            ? _wide(viewport, titleBar, plan, participants, issue, split)
-            : _narrow(viewport, titleBar, plan, participants, issue, split),
-      ),
+    final screen = MediaQuery.sizeOf(context);
+    final wide = screen.width >= 800;
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final low = screen.height < 420;
+    Widget page(BoxConstraints viewport) => switch (_page) {
+      _Page.chat => _chat(viewport, participants, issue, split),
+      _Page.models => _modelsPage(automatic),
+      _Page.devices => _devicesPage(automatic, participants, split),
+      _Page.worker => _workerPage(),
+      _Page.settings => _settingsPage(plan),
+    };
+    final content = SafeArea(
+      left: !wide,
+      bottom: wide,
+      minimum: EdgeInsets.only(top: titleBar),
+      child: LayoutBuilder(builder: (context, viewport) => page(viewport)),
     );
-  }
-
-  Widget _wide(
-    BoxConstraints viewport,
-    double titleBar,
-    Placement? plan,
-    List<_Peer> workers,
-    String? issue,
-    _Split split,
-  ) {
-    final colors = Theme.of(context).colorScheme;
-    // Without room to spare, everything but the message box scrolls together.
-    final roomy =
-        viewport.maxHeight >= 600 &&
-        MediaQuery.textScalerOf(context).scale(14) <= 19;
-    final side = viewport.maxWidth >= 1100 ? 348.0 : 312.0;
-    final inset = viewport.maxWidth >= 1100 ? 40.0 : 24.0;
-    final strip = _layerHeader(split);
-    final extras = [
-      ..._notice(),
-      if (strip != null) ...[strip, const SizedBox(height: 20)],
-    ];
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          width: side,
-          child: Material(
-            color: colors.surfaceContainerLow,
-            child: SafeArea(
-              right: false,
-              bottom: false,
-              minimum: EdgeInsets.only(top: titleBar),
-              child: ListView(
-                key: const ValueKey('setup'),
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-                children: [
-                  _brand(),
-                  const SizedBox(height: 16),
-                  _rolePicker(),
-                  const SizedBox(height: 20),
-                  if (!_workerRole) ..._setup(plan, workers, split),
-                  _networkSection(),
-                ],
-              ),
-            ),
-          ),
-        ),
-        VerticalDivider(width: 1, color: colors.outlineVariant),
-        Expanded(
-          child: SafeArea(
-            left: false,
-            child: Padding(
-              padding: EdgeInsets.only(top: titleBar),
-              child: _workerRole
-                  ? Center(
-                      child: SingleChildScrollView(
-                        padding: EdgeInsets.all(inset),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 560),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [..._notice(), _workerPanel()],
-                          ),
-                        ),
-                      ),
-                    )
-                  : Column(
-                      children: [
-                        if (strip != null && roomy)
-                          _measure(
-                            Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                inset,
-                                16,
-                                inset,
-                                16,
-                              ),
-                              child: strip,
-                            ),
-                          ),
-                        Expanded(
-                          child: _asked == null
-                              ? _welcome(inset, roomy ? const [] : extras)
-                              : _answerPage(
-                                  EdgeInsets.symmetric(
-                                    horizontal: inset,
-                                    vertical: 16,
-                                  ),
-                                  roomy ? const [] : extras,
-                                ),
-                        ),
-                        _dock(
-                          viewport,
-                          _measure(
-                            Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                inset,
-                                0,
-                                inset,
-                                roomy ? 20 : 8,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (roomy) ..._notice(),
-                                  _composer(
-                                    issue,
-                                    workers.length,
-                                    roomy ? 6 : 1,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _narrow(
-    BoxConstraints viewport,
-    double titleBar,
-    Placement? plan,
-    List<_Peer> workers,
-    String? issue,
-    _Split split,
-  ) {
-    final colors = Theme.of(context).colorScheme;
-    final strip = _layerHeader(split);
-    final answering = !_workerRole && !_showSetup && _asked != null;
-    Widget page(IconData icon, String label) => Align(
-      alignment: Alignment.centerLeft,
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: OutlinedButton.icon(
-          onPressed: () => setState(() => _showSetup = !_showSetup),
-          icon: Icon(icon, size: 18),
-          label: Text(label),
-        ),
-      ),
-    );
-    final header = [
-      _brand(),
-      const SizedBox(height: 14),
-      if (answering)
-        page(Icons.arrow_back, 'Setup')
-      else ...[
-        _rolePicker(),
-        const SizedBox(height: 20),
-        if (!_workerRole && _asked != null)
-          page(Icons.arrow_forward, 'Back to the answer'),
-      ],
-      ..._notice(),
-      if (strip != null) ...[strip, const SizedBox(height: 24)],
-    ];
-    const padding = EdgeInsets.fromLTRB(20, 12, 20, 28);
-    // Android's Back gesture returns from the answer to the setup.
+    // Android's Back gesture returns to the chat before it leaves the app.
     return PopScope(
-      canPop: !answering,
+      canPop: _page == _Page.chat,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) setState(() => _showSetup = true);
+        if (!popped) _go(_Page.chat);
       },
-      child: Column(
-        children: [
-          Expanded(
-            child: SafeArea(
-              bottom: _workerRole,
-              minimum: EdgeInsets.only(top: titleBar),
-              child: answering
-                  ? _answerPage(padding, header)
-                  : ListView(
-                      padding: padding,
-                      children: [
-                        ...header,
-                        if (_workerRole) ...[
-                          _workerPanel(),
-                          const SizedBox(height: 28),
-                        ] else
-                          ..._setup(plan, workers, split),
-                        _networkSection(),
-                      ],
-                    ),
-            ),
-          ),
-          if (!_workerRole)
-            _dock(
-              viewport,
-              DecoratedBox(
+      child: Scaffold(
+        bottomNavigationBar: wide || (typing && _page == _Page.chat)
+            ? null
+            : DecoratedBox(
+                position: DecorationPosition.foreground,
                 decoration: BoxDecoration(
-                  color: colors.surface,
-                  border: Border(top: BorderSide(color: colors.outlineVariant)),
-                ),
-                child: SafeArea(
-                  top: false,
-                  minimum: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                  child: _composer(
-                    issue,
-                    workers.length,
-                    viewport.maxHeight >= 500 ? 4 : 1,
+                  border: Border(
+                    top: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
                   ),
                 ),
+                child: NavigationBar(
+                  height: low ? 48 : 66,
+                  labelBehavior: low
+                      ? NavigationDestinationLabelBehavior.alwaysHide
+                      : null,
+                  selectedIndex: _page.index,
+                  onDestinationSelected: (index) => _go(_Page.values[index]),
+                  destinations: [
+                    for (final page in _Page.values)
+                      NavigationDestination(
+                        icon: Semantics(
+                          label: _isActive(page) ? 'Running' : null,
+                          child: Badge(
+                            isLabelVisible: _isActive(page),
+                            smallSize: 8,
+                            offset: const Offset(8, -3),
+                            backgroundColor: DeviceColors.of(context).worker(0),
+                            child: Icon(page.icon),
+                          ),
+                        ),
+                        label: page.label,
+                      ),
+                  ],
+                ),
+              ),
+        body: wide
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _sidebar(titleBar, screen),
+                  Expanded(child: content),
+                ],
+              )
+            : content,
+      ),
+    );
+  }
+
+  bool _isActive(_Page page) => switch (page) {
+    _Page.chat => _working,
+    _Page.worker => _worker != null,
+    _ => false,
+  };
+
+  Widget _sidebar(double titleBar, Size screen) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final devices = DeviceColors.of(context);
+    final roomy =
+        screen.height >= 640 &&
+        MediaQuery.textScalerOf(context).scale(14) <= 19;
+    Widget device(String name, Color color, bool on) => Padding(
+      padding: const EdgeInsets.only(top: 9),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: on ? color : color.withValues(alpha: 0.3),
+              borderRadius: BorderRadius.circular(2.5),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurface,
               ),
             ),
+          ),
         ],
       ),
     );
+    return Container(
+      width: 236 + MediaQuery.paddingOf(context).left,
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        border: Border(right: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: SafeArea(
+          right: false,
+          minimum: EdgeInsets.only(top: titleBar),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: ListView(
+                  key: const ValueKey('sidebar'),
+                  padding: const EdgeInsets.fromLTRB(14, 18, 14, 14),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 22),
+                      child: Row(
+                        children: [
+                          const OrchardMark(size: 30),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Text(
+                              'Orchard Mesh',
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontSize: 17,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    for (final page in _Page.values)
+                      NavItem(
+                        icon: page.icon,
+                        label: page.label,
+                        selected: page == _page,
+                        active: _isActive(page),
+                        onTap: () => _go(page),
+                      ),
+                  ],
+                ),
+              ),
+              if (roomy)
+                InkWell(
+                  onTap: () => _go(_Page.devices),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(26, 14, 20, 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          _peers.isEmpty
+                              ? 'Running on'
+                              : 'Your ${_peers.length + 1} devices',
+                          style: theme.textTheme.labelMedium,
+                        ),
+                        device(_workerName, devices.host, true),
+                        for (final (index, peer) in _peers.take(5).indexed)
+                          device(
+                            peer.pairing.name,
+                            devices.worker(index),
+                            peer.active && peer.selected != null,
+                          ),
+                        if (_peers.length > 5)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 9, left: 18),
+                            child: Text(
+                              '${_peers.length - 5} more',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
-  /// Keeps the message box on screen when the keyboard leaves little height.
-  Widget _dock(BoxConstraints viewport, Widget child) => ConstrainedBox(
-    constraints: BoxConstraints(maxHeight: viewport.maxHeight * 0.75),
-    child: SingleChildScrollView(reverse: true, child: child),
-  );
+  List<Widget> _notice() => [
+    if (_error case final error?)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: NoticeBar(
+          message: _displayError(error),
+          onDismiss: () => setState(() => _error = null),
+        ),
+      ),
+  ];
+
+  /// Says why the controls on a page cannot be used for now.
+  List<Widget> _locked() => [
+    if (_worker != null || _working)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Tray(
+          padding: 14,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _working
+                      ? 'You can change this when the answer is finished.'
+                      : 'This device is a worker now. Stop the worker to change this.',
+                ),
+              ),
+              TextButton(
+                onPressed: () => _go(_working ? _Page.chat : _Page.worker),
+                child: Text(_working ? 'Open chat' : 'Open worker'),
+              ),
+            ],
+          ),
+        ),
+      ),
+  ];
+
+  // Chat
+
+  Widget _chat(
+    BoxConstraints viewport,
+    List<_Peer> workers,
+    String? issue,
+    _Split split,
+  ) {
+    // Without room to spare, everything but the message box scrolls together.
+    final roomy =
+        viewport.maxHeight >= 440 &&
+        MediaQuery.textScalerOf(context).scale(14) <= 19;
+    final inset = viewport.maxWidth >= 600 ? 32.0 : 16.0;
+    final top = [
+      _chatHeader(),
+      if (_layerHeader(split) case final strip?)
+        Padding(padding: const EdgeInsets.fromLTRB(4, 8, 4, 0), child: strip),
+      const SizedBox(height: 14),
+      if (!roomy) ..._notice(),
+    ];
+    return Column(
+      children: [
+        if (roomy)
+          _measure(
+            Padding(
+              padding: EdgeInsets.fromLTRB(inset, 12, inset, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: top,
+              ),
+            ),
+          ),
+        Expanded(
+          child: _asked == null
+              ? _welcome(inset, roomy ? const [] : top)
+              : _answerPage(
+                  EdgeInsets.symmetric(horizontal: inset + 4, vertical: 12),
+                  roomy ? const [] : top,
+                ),
+        ),
+        // Keeps the message box on screen when the keyboard leaves little room.
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: viewport.maxHeight * 0.75),
+          child: SingleChildScrollView(
+            reverse: true,
+            child: _measure(
+              Padding(
+                padding: EdgeInsets.fromLTRB(inset, 4, inset, roomy ? 14 : 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (roomy) ..._notice(),
+                    _composer(issue, workers.length, roomy ? 6 : 1),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   /// Keeps lines of text at a comfortable reading length on large screens.
   Widget _measure(Widget child) => Center(
@@ -1186,85 +1273,140 @@ class _ClusterScreenState extends State<ClusterScreen>
     ),
   );
 
-  Widget _brand() => Row(
-    children: [
-      const OrchardMark(size: 34),
-      const SizedBox(width: 11),
-      Expanded(
-        child: Text(
-          'Orchard Mesh',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-      ),
-      IconButton(
-        tooltip: 'Technical details',
-        isSelected: _technical,
-        onPressed: () => setState(() => _technical = !_technical),
-        icon: const Icon(Icons.tune),
-        selectedIcon: Icon(
-          Icons.tune,
-          color: Theme.of(context).colorScheme.primary,
-        ),
-        style: IconButton.styleFrom(
-          backgroundColor: _technical
-              ? Theme.of(context).colorScheme.surfaceContainerHigh
-              : null,
-        ),
-      ),
-    ],
-  );
+  String get _modelName => _model!
+      .split(Platform.pathSeparator)
+      .last
+      .replaceFirst(RegExp(r'\.gguf$', caseSensitive: false), '');
 
-  Widget _rolePicker() => SegmentedButton<bool>(
-    expandedInsets: EdgeInsets.zero,
-    showSelectedIcon: false,
-    segments: const [
-      ButtonSegment(value: false, label: Text('Host')),
-      ButtonSegment(value: true, label: Text('Worker')),
-    ],
-    selected: {_workerRole},
-    onSelectionChanged: _busy
-        ? null
-        : (value) => _reconfigure(() {
-            _workerRole = value.single;
-            _error = null;
-          }),
-  );
-
-  List<Widget> _notice() => [
-    if (_error case final error?)
-      Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: NoticeBar(
-          message: _displayError(error),
-          onDismiss: () => setState(() => _error = null),
-        ),
+  Widget _chatHeader() {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Tooltip(
+                message: 'Change model',
+                child: TextButton(
+                  onPressed: () => _go(_Page.models),
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.onSurface,
+                    padding: const EdgeInsets.fromLTRB(4, 8, 10, 8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          _model == null ? 'No model yet' : _modelName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleLarge,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.expand_more_rounded,
+                        size: 20,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (_asked != null && !_working)
+            IconButton(
+              tooltip: 'New message',
+              onPressed: () => setState(() {
+                _asked = null;
+                _output = '';
+                _stage = null;
+              }),
+              icon: const Icon(Icons.edit_square, size: 20),
+            ),
+        ],
       ),
-  ];
+    );
+  }
 
-  List<Widget> _setup(Placement? plan, List<_Peer> workers, _Split split) => [
-    _modelSection(),
-    const SizedBox(height: 24),
-    _deviceSection(_autoPlacement ? plan : null, workers, split),
-    const SizedBox(height: 24),
-    if (_technical) ...[_advanced(plan), const SizedBox(height: 24)],
+  static const _ideas = [
+    (
+      Icons.wb_twilight_rounded,
+      'Explain simply why the sky turns red at sunset',
+    ),
+    (
+      Icons.auto_stories_rounded,
+      'Write a short story about a lighthouse keeper',
+    ),
+    (Icons.checklist_rounded, 'Make a packing list for a weekend in the hills'),
   ];
 
   Widget _welcome(double inset, List<Widget> leading) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final ready = _model != null;
+    Widget row(
+      IconData icon,
+      String title,
+      String? detail,
+      VoidCallback? tap,
+    ) => Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Panel(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        onTap: tap,
+        child: Row(
+          children: [
+            Glyph(icon, size: detail == null ? 34 : 42),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: detail == null
+                        ? theme.textTheme.bodyMedium
+                        : theme.textTheme.titleMedium,
+                  ),
+                  if (detail != null)
+                    Text(detail, style: theme.textTheme.bodySmall),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              detail == null
+                  ? Icons.north_west_rounded
+                  : Icons.chevron_right_rounded,
+              size: detail == null ? 16 : 20,
+              color: colors.outline,
+            ),
+          ],
+        ),
+      ),
+    );
     return Center(
       child: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: EdgeInsets.symmetric(horizontal: inset, vertical: 16),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(maxWidth: 520),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ...leading,
+              if (!ready) ...[
+                _meshMap(const {}, () => _go(_Page.devices)),
+                const SizedBox(height: 32),
+              ],
               Text(
-                ready
-                    ? 'What would you like to ask?'
-                    : 'One model, all your devices',
+                ready ? 'What’s on your mind?' : 'One model, all your devices',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.headlineMedium,
               ),
@@ -1272,91 +1414,41 @@ class _ClusterScreenState extends State<ClusterScreen>
               Text(
                 ready
                     ? 'Your message and the answer stay on your own devices.'
-                    : 'Orchard Mesh shares a model between your computers, tablets and phones, so you can run one too big for any of them alone.',
+                    : 'Share models that are too big for one device.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyLarge?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: colors.onSurfaceVariant,
                 ),
               ),
-              if (!ready) ...[
-                const SizedBox(height: 22),
-                FilledButton(
-                  onPressed: _busy ? null : _openModels,
-                  child: const Text('Browse models'),
+              const SizedBox(height: 28),
+              if (ready)
+                for (final (icon, idea) in _ideas)
+                  row(icon, idea, null, () {
+                    _prompt.value = TextEditingValue(
+                      text: idea,
+                      selection: TextSelection.collapsed(offset: idea.length),
+                    );
+                    setState(() {});
+                    _promptFocus.requestFocus();
+                  })
+              else ...[
+                row(
+                  Icons.layers_rounded,
+                  'Choose a model',
+                  'Download one or open a file you have',
+                  () => _go(_Page.models),
+                ),
+                row(
+                  Icons.add_link_rounded,
+                  _peers.isEmpty ? 'Add a device' : 'Add another device',
+                  'Optional, for bigger models',
+                  () => _go(_Page.devices),
                 ),
               ],
             ],
           ),
         ),
       ),
-    );
-  }
-
-  Widget _modelSection() {
-    final theme = Theme.of(context);
-    final info = _modelInfo;
-    return Section(
-      title: 'Model',
-      children: [
-        if (_model case final model?) ...[
-          Text(
-            model.split(Platform.pathSeparator).last,
-            style: theme.textTheme.bodyMedium,
-          ),
-          if (info != null)
-            Text(
-              [
-                formatBytes(info.bytes),
-                if (_technical) ...[
-                  layerCount(info.layers.length),
-                  info.architecture,
-                ],
-              ].join(' · '),
-              style: theme.textTheme.bodySmall,
-            ),
-        ] else
-          Text(
-            'Download one, or open a GGUF file you already have.',
-            style: theme.textTheme.bodySmall,
-          ),
-        if (_readingModel)
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
-            child: LinearProgressIndicator(
-              semanticsLabel: 'Checking the model',
-            ),
-          ),
-        if (_releasing || (_session != null && !_working))
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              _releasing
-                  ? 'Freeing memory…'
-                  : 'Loaded. Memory is freed after 5 minutes without use.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OutlinedButton(
-              onPressed: _busy ? null : _openModels,
-              child: const Text('Model library'),
-            ),
-            OutlinedButton(
-              onPressed: _busy ? null : _pickModel,
-              child: const Text('Open file'),
-            ),
-            if (_session != null && !_working)
-              TextButton(
-                onPressed: _busy ? null : _unload,
-                child: const Text('Unload'),
-              ),
-          ],
-        ),
-      ],
     );
   }
 
@@ -1386,11 +1478,16 @@ class _ClusterScreenState extends State<ClusterScreen>
     );
   }
 
+  bool get _finished =>
+      !_working && (_stage == 'Complete' || _stage == 'Length limit');
+
+  bool get _thinking =>
+      _working && (_stage == 'Processing prompt' || _stage == 'Generating');
+
   /// Workers hold the first layers and the host the last, as tokens travel.
-  Widget? _layerHeader(_Split split) {
-    final theme = Theme.of(context);
+  List<LayerShare> _shares(_Split split) {
     final devices = DeviceColors.of(context);
-    final shares = <LayerShare>[
+    return [
       for (final (index, peer) in _peers.indexed)
         (
           name: peer.pairing.name,
@@ -1398,440 +1495,55 @@ class _ClusterScreenState extends State<ClusterScreen>
           color: devices.worker(index),
         ),
       (name: _workerName, layers: split.layers[null] ?? 0, color: devices.host),
-      (name: 'No room', layers: split.missing, color: theme.colorScheme.error),
+      (
+        name: 'No room',
+        layers: split.missing,
+        color: Theme.of(context).colorScheme.error,
+      ),
     ].where((share) => share.layers > 0).toList();
-    if (shares.isEmpty) return null;
+  }
+
+  Widget _legend(List<LayerShare> shares) {
+    final theme = Theme.of(context);
+    return ExcludeSemantics(
+      child: Wrap(
+        spacing: 18,
+        runSpacing: 4,
+        children: [
+          for (final share in shares)
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '●  ',
+                    style: TextStyle(color: share.color, fontSize: 9),
+                  ),
+                  TextSpan(
+                    text: share.name,
+                    style: theme.textTheme.labelLarge?.copyWith(fontSize: 12.5),
+                  ),
+                  TextSpan(
+                    text: '  ${layerCount(share.layers)}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// How the model is shared. One device alone needs no picture.
+  Widget? _layerHeader(_Split split) {
+    final shares = _shares(split);
+    if (shares.length < 2 && split.missing == 0) return null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        LayerStrip(
-          shares: shares,
-          running:
-              _working &&
-              (_stage == 'Processing prompt' || _stage == 'Generating'),
-        ),
-        const SizedBox(height: 10),
-        ExcludeSemantics(
-          child: Wrap(
-            spacing: 20,
-            runSpacing: 4,
-            children: [
-              for (final share in shares)
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: '●  ',
-                        style: TextStyle(color: share.color, fontSize: 10),
-                      ),
-                      TextSpan(
-                        text: share.name,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          fontSize: 13,
-                        ),
-                      ),
-                      TextSpan(
-                        text: '  ${layerCount(share.layers)}',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _deviceSection(
-    Placement? automatic,
-    List<_Peer> workers,
-    _Split split,
-  ) {
-    final devices = DeviceColors.of(context);
-    final layers = split.layers;
-    return Section(
-      title: 'Devices',
-      trailing: TextButton.icon(
-        onPressed: _busy || _peers.length >= 8 ? null : _addWorker,
-        icon: const Icon(Icons.add, size: 18),
-        label: Text(_pairing ? 'Looking…' : 'Add device'),
-      ),
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: _deviceRow(
-            icon: Platform.isAndroid || Platform.isIOS
-                ? Icons.smartphone
-                : Icons.laptop,
-            name: _workerName,
-            color: devices.host,
-            details: [
-              'This device',
-              if (_technical && _hostGBs > 0)
-                '${_hostGBs.toStringAsFixed(1)} GB/s compute',
-              if (_technical && _hostBackend != null)
-                _backendLabel(_hostBackend!),
-              if (_technical && _hostMemory > 0)
-                '${formatBytes(deviceBudget(_hostMemory))} budget',
-            ],
-          ),
-        ),
-        for (final (index, peer) in _peers.indexed)
-          _peerPanel(
-            peer,
-            color: devices.worker(index),
-            layers: layers.isEmpty && split.missing == 0
-                ? null
-                : layers[peer.pairing.pin] ?? 0,
-            manual: automatic == null,
-            selectedForRun: _runningLayers != null && _runningLayers!.isNotEmpty
-                ? (_runningLayers![peer.pairing.pin] ?? 0) > 0
-                : workers.contains(peer),
-          ),
-        if (_peers.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              'Add another device to run bigger models.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        if (_technical) ...[
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton(
-              onPressed: _busy ? null : _benchmarkAll,
-              child: Text(_measuring ? 'Benchmarking…' : 'Benchmark devices'),
-            ),
-          ),
-          if (_peers.length > 1)
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Direct worker transfers'),
-              subtitle: const Text(
-                'Send intermediate results between adjacent LAN workers when possible.',
-              ),
-              value: _forward,
-              onChanged: _busy
-                  ? null
-                  : (on) => _reconfigure(() => _forward = on),
-            ),
-        ],
-      ],
-    );
-  }
-
-  Widget _deviceRow({
-    required IconData icon,
-    required String name,
-    required Color color,
-    required List<String> details,
-  }) {
-    final theme = Theme.of(context);
-    return Row(
-      children: [
-        ExcludeSemantics(
-          child: Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: color, size: 20),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(name, style: theme.textTheme.titleSmall),
-              Text(details.join(' · '), style: theme.textTheme.bodySmall),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _networkSection() {
-    final theme = Theme.of(context);
-    final network = _network;
-    return Section(
-      title: 'Direct network',
-      children: [
-        Text(
-          _networking
-              ? 'Setting up the network…'
-              : network == null
-              ? DirectNetwork.canCreate
-                    ? 'Link devices without a router. Create a network here, then join it on the others.'
-                    : 'Link devices without a router. Create a network on an Android or Windows device, then join it here.'
-              : network.isHub
-              ? 'Join this network on your other devices, then add them as usual.'
-              : 'Joined. Add devices as usual.',
-          style: theme.textTheme.bodySmall,
-        ),
-        if (network?.password case final password?) ...[
-          const SizedBox(height: 10),
-          Tray(
-            padding: 14,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Name', style: theme.textTheme.bodySmall),
-                SelectableText(
-                  network!.name,
-                  style: theme.textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                Text('Password', style: theme.textTheme.bodySmall),
-                SelectableText(password, style: theme.textTheme.titleMedium),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            if (network != null)
-              OutlinedButton(
-                onPressed: _busy
-                    ? null
-                    : () => _changeNetwork(() async {
-                        await DirectNetwork.leave(network);
-                        return null;
-                      }),
-                child: Text(network.isHub ? 'Close network' : 'Leave'),
-              )
-            else ...[
-              if (DirectNetwork.canCreate)
-                OutlinedButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _changeNetwork(DirectNetwork.create),
-                  child: const Text('Create network'),
-                ),
-              if (DirectNetwork.canJoin)
-                OutlinedButton(
-                  onPressed: _busy ? null : _joinNetwork,
-                  child: const Text('Join network'),
-                ),
-              TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => _changeNetwork(DirectNetwork.detect),
-                child: const Text('Already joined'),
-              ),
-            ],
-          ],
-        ),
-        if (DirectWifi.supported && network == null)
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(DirectWifi.label),
-            subtitle: _direct ? Text(DirectWifi.help) : null,
-            value: _direct,
-            onChanged: _busy ? null : (on) => setState(() => _direct = on),
-          ),
-      ],
-    );
-  }
-
-  Widget _advanced(Placement? plan) => ExpansionTile(
-    tilePadding: EdgeInsets.zero,
-    title: Text(
-      'Model settings',
-      style: Theme.of(context).textTheme.titleMedium,
-    ),
-    childrenPadding: const EdgeInsets.only(top: 10, bottom: 8),
-    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Wrap(
-        spacing: 12,
-        runSpacing: 16,
-        children: [
-          _number(_context, 'Context tokens'),
-          _number(_limit, 'Output tokens'),
-          if (_peers.isNotEmpty && (!_autoPlacement || plan == null))
-            _number(_hostWeight, 'Host weight', decimal: true),
-        ],
-      ),
-      const SizedBox(height: 8),
-      if (_model != null && !_readingModel)
-        SwitchListTile(
-          title: const Text('Automatic placement'),
-          subtitle: Text(
-            plan == null
-                ? 'A memory estimate is unavailable for this setup.'
-                : 'Use memory, measured compute speed and link performance to assign layers.',
-          ),
-          contentPadding: EdgeInsets.zero,
-          value: _autoPlacement && plan != null,
-          onChanged: _busy || plan == null
-              ? null
-              : (value) => _reconfigure(() => _autoPlacement = value),
-        ),
-      SwitchListTile(
-        title: const Text('Raw prompt'),
-        subtitle: const Text('Skip the model’s chat template.'),
-        contentPadding: EdgeInsets.zero,
-        value: _raw,
-        onChanged: _busy ? null : (value) => setState(() => _raw = value),
-      ),
-    ],
-  );
-
-  Widget _number(
-    TextEditingController controller,
-    String label, {
-    bool decimal = false,
-  }) => SizedBox(
-    width: 130,
-    child: TextField(
-      controller: controller,
-      onChanged: (_) {
-        setState(() {});
-        if (controller != _limit) unawaited(_unload());
-      },
-      enabled: !_busy || _releasing,
-      keyboardType: TextInputType.numberWithOptions(decimal: decimal),
-      decoration: InputDecoration(labelText: label),
-    ),
-  );
-
-  Widget _peerPanel(
-    _Peer peer, {
-    required Color color,
-    required int? layers,
-    required bool manual,
-    required bool selectedForRun,
-  }) {
-    final route = peer.selected;
-    final result = peer.results[route];
-    final link = route == null ? null : _linkLabel(peer, route);
-    final status = !peer.active
-        ? 'Paused'
-        : peer.testing
-        ? 'Checking connection…'
-        : route == null
-        ? 'Check connection'
-        : !selectedForRun || layers == 0
-        ? 'On standby'
-        : _working && (_stage == 'Processing prompt' || _stage == 'Generating')
-        ? 'Helping'
-        : 'Ready';
-    return ExpansionTile(
-      key: ObjectKey(peer),
-      tilePadding: EdgeInsets.zero,
-      childrenPadding: const EdgeInsets.only(bottom: 12),
-      expandedCrossAxisAlignment: CrossAxisAlignment.start,
-      title: _deviceRow(
-        icon: _workerIcon(peer.pairing),
-        name: peer.pairing.name,
-        color: color,
-        details: [
-          status,
-          if (link != null &&
-              (_technical || link == 'Wi-Fi' || link == 'Ethernet'))
-            link,
-          if (_technical) ...[
-            _backendLabel(peer.pairing.device),
-            if (!peer.testing && result != null)
-              '${result.p95.toStringAsFixed(1)} ms p95',
-          ],
-        ],
-      ),
-      children: [
-        SwitchListTile(
-          title: const Text('Use this device'),
-          contentPadding: EdgeInsets.zero,
-          value: peer.active,
-          onChanged: _busy
-              ? null
-              : (active) => _reconfigure(() => peer.active = active),
-        ),
-        if (_technical) ...[
-          if (peer.benchmarks[route] case final b?)
-            Text(
-              '${b.transferMBs.toStringAsFixed(1)} MB/s link'
-              '${b.computeGBs > 0 ? ' · ${b.computeGBs.toStringAsFixed(1)} GB/s compute' : ''}',
-            ),
-          if (peer.availableMemory > 0)
-            Text(
-              '${formatBytes(deviceBudget(peer.availableMemory))} estimated compute budget',
-            ),
-          if (peer.active && manual)
-            _number(peer.weight, 'Layer weight', decimal: true),
-          for (final route in peer.routes)
-            if (peer.results[route.address] case final result?)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  '${route.address} · ${route.interface} · ${result.median.toStringAsFixed(1)} ms median · ${result.p95.toStringAsFixed(1)} ms p95',
-                ),
-              ),
-          if (peer.results.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              key: ValueKey((peer.pairing.pin, route)),
-              isExpanded: true,
-              initialValue: route,
-              decoration: const InputDecoration(labelText: 'Connection route'),
-              items: [
-                for (final address in peer.results.keys)
-                  DropdownMenuItem(value: address, child: Text(address)),
-              ],
-              onChanged: _busy || peer.testing
-                  ? null
-                  : (value) => _reconfigure(() => peer.selected = value),
-            ),
-          ],
-        ],
-        if (peer.error case final error?)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              _technical
-                  ? error
-                  : 'Couldn’t reach this device. Keep Orchard Mesh open on both devices, then check the connection again.',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
+        LayerStrip(shares: shares, running: _thinking, height: 12),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            OutlinedButton(
-              onPressed: _busy || peer.testing ? null : () => _testRoutes(peer),
-              child: Text(peer.testing ? 'Checking…' : 'Check connection'),
-            ),
-            if (_technical && !peer.direct)
-              TextButton(
-                onPressed: _busy || peer.testing ? null : () => _addRoute(peer),
-                child: const Text('Add IP address'),
-              ),
-            TextButton(
-              onPressed: _busy
-                  ? null
-                  : () {
-                      setState(() => _peers.remove(peer));
-                      unawaited(
-                        _unload().then((_) => DirectWifi.close(peer.pairing)),
-                      );
-                      peer.weight.dispose();
-                    },
-              child: const Text('Remove device'),
-            ),
-          ],
-        ),
+        _legend(shares),
       ],
     );
   }
@@ -1847,10 +1559,7 @@ class _ClusterScreenState extends State<ClusterScreen>
   void _start() {
     if (Platform.isAndroid || Platform.isIOS) FocusScope.of(context).unfocus();
     unawaited(_run());
-    setState(() {
-      _showSetup = false;
-      _follow = true;
-    });
+    setState(() => _follow = true);
     _scrollToEnd();
   }
 
@@ -1863,7 +1572,7 @@ class _ClusterScreenState extends State<ClusterScreen>
     });
   }
 
-  Widget _answerPage(EdgeInsets padding, [List<Widget> leading = const []]) =>
+  Widget _answerPage(EdgeInsets padding, List<Widget> leading) =>
       NotificationListener<ScrollUpdateNotification>(
         key: _answerKey,
         onNotification: (update) {
@@ -1871,6 +1580,8 @@ class _ClusterScreenState extends State<ClusterScreen>
           return false;
         },
         child: SingleChildScrollView(
+          key: const PageStorageKey('answer'),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           controller: _outputScroll,
           child: _measure(
             Padding(
@@ -1888,99 +1599,139 @@ class _ClusterScreenState extends State<ClusterScreen>
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final canRun = !_busy && issue == null;
+    final sharing = workers == 0
+        ? 'Running on this device only'
+        : 'Shared with ${workers == 1 ? 'one other device' : '$workers other devices'}';
     final status = _working
-        ? _displayStage
+        // The conversation shows the stage until the answer begins.
+        ? _firstToken == null
+              ? sharing
+              : _displayStage
         : _pairing
         ? 'Connecting to device…'
-        : issue ??
-              (workers == 0
-                  ? 'Ready on this device'
-                  : 'Ready with $workers helping ${workers == 1 ? 'device' : 'devices'}');
+        : _measuring
+        ? 'Measuring your devices…'
+        : _networking
+        ? 'Setting up the network…'
+        : _releasing
+        ? 'Freeing memory…'
+        : issue != null && issue != _emptyPrompt
+        ? issue
+        : _finished && _output.isNotEmpty
+        ? 'The model won’t remember this answer in your next message'
+        : sharing;
     final action = _working
-        ? FilledButton.icon(
+        ? IconButton.filled(
+            tooltip: 'Stop',
             onPressed: _stopRequested ? null : _stop,
-            style: FilledButton.styleFrom(
+            style: IconButton.styleFrom(
               backgroundColor: colors.onSurface,
               foregroundColor: colors.surface,
             ),
-            icon: const Icon(Icons.stop_rounded, size: 18),
-            label: const Text('Stop'),
+            icon: const Icon(Icons.stop_rounded, size: 22),
           )
-        : FilledButton.icon(
+        : IconButton.filled(
+            tooltip: 'Send message',
             onPressed: canRun ? _start : null,
-            icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-            label: const Text('Run model'),
+            icon: const Icon(Icons.arrow_upward_rounded, size: 22),
           );
-    final statusText = Semantics(
-      liveRegion: true,
-      child: Text(status, style: theme.textTheme.bodySmall),
-    );
     final desktop = !Platform.isAndroid && !Platform.isIOS;
-    return DecoratedBox(
+    return Column(
       key: _composerKey,
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colors.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 6, 8, 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Focus(
-              canRequestFocus: false,
-              skipTraversal: true,
-              onKeyEvent: (_, event) {
-                // Return sends on a computer. Shift-Return adds a line.
-                if (!desktop ||
-                    event is KeyUpEvent ||
-                    event.logicalKey != LogicalKeyboardKey.enter ||
-                    HardwareKeyboard.instance.isShiftPressed ||
-                    _prompt.value.isComposingRangeValid) {
-                  return KeyEventResult.ignored;
-                }
-                // A held key repeats. Only the first press sends.
-                if (canRun && event is KeyDownEvent) _start();
-                return KeyEventResult.handled;
-              },
-              child: TextField(
-                controller: _prompt,
-                onChanged: (_) => setState(() {}),
-                minLines: 1,
-                maxLines: maxLines,
-                style: theme.textTheme.bodyLarge,
-                decoration: const InputDecoration(
-                  hintText: 'Message the model',
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.symmetric(vertical: 10),
-                ),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListenableBuilder(
+          listenable: _promptFocus,
+          builder: (context, child) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: _promptFocus.hasFocus
+                    ? colors.primary.withValues(alpha: 0.6)
+                    : colors.outlineVariant,
+                width: 1.5,
               ),
+              boxShadow: theme.brightness == Brightness.dark
+                  ? null
+                  : const [
+                      BoxShadow(
+                        color: Color(0x1210301c),
+                        blurRadius: 24,
+                        spreadRadius: -8,
+                        offset: Offset(0, 8),
+                      ),
+                    ],
             ),
-            LayoutBuilder(
-              builder: (context, box) =>
-                  box.maxWidth < 300 ||
-                      MediaQuery.textScalerOf(context).scale(14) > 21
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [statusText, action],
-                    )
-                  : Row(
-                      children: [
-                        Expanded(child: statusText),
-                        const SizedBox(width: 12),
-                        action,
-                      ],
+            child: child,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 6, 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: (_, event) {
+                      // Return sends on a computer. Shift-Return adds a line.
+                      if (!desktop ||
+                          event is KeyUpEvent ||
+                          event.logicalKey != LogicalKeyboardKey.enter ||
+                          HardwareKeyboard.instance.isShiftPressed ||
+                          _prompt.value.isComposingRangeValid) {
+                        return KeyEventResult.ignored;
+                      }
+                      // A held key repeats. Only the first press sends.
+                      if (canRun && event is KeyDownEvent) _start();
+                      return KeyEventResult.handled;
+                    },
+                    child: TextField(
+                      controller: _prompt,
+                      focusNode: _promptFocus,
+                      onTapOutside: desktop
+                          ? null
+                          : (_) => _promptFocus.unfocus(),
+                      onChanged: (_) => setState(() {}),
+                      minLines: 1,
+                      maxLines: maxLines,
+                      style: theme.textTheme.bodyLarge,
+                      decoration: InputDecoration(
+                        hintText: 'Message the model',
+                        hintStyle: theme.textTheme.bodyLarge?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                        filled: false,
+                        isDense: true,
+                        visualDensity: VisualDensity.standard,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                        ),
+                      ),
                     ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                action,
+              ],
             ),
-          ],
+          ),
         ),
-      ),
+        const SizedBox(height: 8),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            status,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
+      ],
     );
   }
 
@@ -1996,13 +1747,18 @@ class _ClusterScreenState extends State<ClusterScreen>
             padding: const EdgeInsets.only(left: 48),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: colors.surfaceContainer,
-                borderRadius: BorderRadius.circular(16),
+                color: colors.primary.withValues(alpha: 0.12),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(20),
+                  topRight: Radius.circular(20),
+                  bottomLeft: Radius.circular(20),
+                  bottomRight: Radius.circular(6),
+                ),
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
+                  horizontal: 18,
+                  vertical: 12,
                 ),
                 child: SelectableText(
                   _asked ?? '',
@@ -2012,18 +1768,40 @@ class _ClusterScreenState extends State<ClusterScreen>
             ),
           ),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 28),
         if (_working && _firstToken == null)
-          const LinearProgressIndicator(semanticsLabel: 'Preparing the answer'),
+          Row(
+            children: [
+              const SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  semanticsLabel: 'Preparing the answer',
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  _displayStage,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
         if (_output.isNotEmpty)
-          SelectableText(_output, style: theme.textTheme.bodyLarge),
-        if (!_working && _output.isEmpty && _stage == 'Complete')
+          SelectableText(
+            _output.trimLeft(),
+            style: theme.textTheme.bodyLarge?.copyWith(height: 1.65),
+          ),
+        if (_output.isEmpty && _finished)
           Text(
             'The model finished without writing anything. Try rewording your message.',
             style: theme.textTheme.bodyLarge,
           ),
-        if (_output.isNotEmpty || (!_working && _stage != null)) ...[
-          const SizedBox(height: 10),
+        if (!_working && _stage != null) ...[
+          const SizedBox(height: 14),
           Row(
             children: [
               Expanded(
@@ -2034,8 +1812,6 @@ class _ClusterScreenState extends State<ClusterScreen>
                       _displayStage,
                       if (_tokenRate case final rate?)
                         '${rate.toStringAsFixed(1)} tokens/s',
-                      if (!_working && _stage == 'Complete')
-                        'The next message starts a new conversation',
                     ].join(' · '),
                     style: theme.textTheme.bodySmall,
                   ),
@@ -2045,17 +1821,17 @@ class _ClusterScreenState extends State<ClusterScreen>
                 IconButton(
                   tooltip: 'Copy answer',
                   onPressed: () => _copy(_output, 'Answer copied'),
-                  icon: const Icon(Icons.copy_outlined, size: 18),
+                  icon: const Icon(Icons.copy_rounded, size: 18),
                 ),
             ],
           ),
         ],
         if (_technical && _stage != null) ...[
-          const SizedBox(height: 16),
-          Tray(
+          const SizedBox(height: 20),
+          Panel(
             child: Wrap(
-              spacing: 28,
-              runSpacing: 14,
+              spacing: 32,
+              runSpacing: 16,
               children: [
                 _metric(
                   'Elapsed',
@@ -2113,9 +1889,10 @@ class _ClusterScreenState extends State<ClusterScreen>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label, style: theme.textTheme.bodySmall),
+        const SizedBox(height: 2),
         Text(
           value,
-          style: theme.textTheme.titleMedium?.copyWith(
+          style: theme.textTheme.titleLarge?.copyWith(
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
@@ -2123,21 +1900,713 @@ class _ClusterScreenState extends State<ClusterScreen>
     );
   }
 
-  Widget _workerPanel() => WorkerView(
-    name: _workerName,
-    worker: _worker,
-    memory: _workerMemory,
-    changing: _changingWorker,
-    technical: _technical,
-    onRename: _renameWorker,
-    onToggle: _toggleWorker,
-    onCopy: (code) => _copy(code, 'Pairing number copied'),
+  // Models
+
+  Widget _modelsPage(Placement? automatic) {
+    final theme = Theme.of(context);
+    final info = _modelInfo;
+    final helpers = _peers.where((peer) => peer.active);
+    final helped = helpers.fold(
+      0,
+      (sum, peer) => sum + deviceBudget(peer.availableMemory),
+    );
+    final fit = automatic == null
+        ? null
+        : automatic.fits
+        ? automatic.shares.length > 1
+              ? 'Fits across ${automatic.shares.length} devices'
+              : 'Fits on this device'
+        : 'Needs more memory. Add a device or choose a smaller model.';
+    return PageLayout(
+      key: const ValueKey('models'),
+      title: 'Models',
+      subtitle: 'Saved on this device, so they work without the internet.',
+      action: OutlinedButton.icon(
+        onPressed: _busy ? null : _pickModel,
+        icon: const Icon(Icons.folder_open_rounded, size: 18),
+        label: const Text('Open file'),
+      ),
+      children: [
+        ..._notice(),
+        ..._locked(),
+        if (_model != null) ...[
+          Panel(
+            selected: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Glyph(Icons.layers_rounded),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_modelName, style: theme.textTheme.titleLarge),
+                          const SizedBox(height: 2),
+                          Text(
+                            [
+                              if (info != null) ...[
+                                formatBytes(info.bytes),
+                                layerCount(info.layers.length),
+                                if (_technical) info.architecture,
+                              ],
+                              ?fit,
+                            ].join(' · '),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (_readingModel)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 16),
+                    child: LinearProgressIndicator(
+                      semanticsLabel: 'Checking the model',
+                    ),
+                  ),
+                if (_releasing || (_session != null && !_working)) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    _releasing
+                        ? 'Freeing memory…'
+                        : 'Loaded and ready. Its memory is freed after 5 minutes without use.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton(
+                      onPressed: () => _go(_Page.chat),
+                      child: const Text('Start chatting'),
+                    ),
+                    if (_session != null && !_working)
+                      OutlinedButton(
+                        onPressed: _busy ? null : _unload,
+                        child: const Text('Free memory'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const GroupTitle('Library'),
+        ],
+        ModelCatalog(
+          library: _models,
+          technical: _technical,
+          current: _model,
+          budget: _hostMemory <= 0 ? 0 : deviceBudget(_hostMemory) + helped,
+          helped: helped > 0,
+          offline: Platform.isAndroid && _network?.isHub == false,
+          onUse: _busy ? null : _selectModel,
+        ),
+      ],
+    );
+  }
+
+  // Devices
+
+  IconData get _hostIcon => !Platform.isAndroid && !Platform.isIOS
+      ? Icons.laptop_mac_rounded
+      : MediaQuery.sizeOf(context).shortestSide >= 600
+      ? Icons.tablet_mac_rounded
+      : Icons.smartphone_rounded;
+
+  Widget _meshMap(Map<String?, int> layers, VoidCallback? onAdd) {
+    final devices = DeviceColors.of(context);
+    String detail(String? id, String other) => switch (layers[id]) {
+      final int count when count > 0 => layerCount(count),
+      _ => other,
+    };
+    return MeshMap(
+      running: _thinking,
+      ghost: _peers.isEmpty,
+      onAdd: onAdd,
+      nodes: [
+        for (final (index, peer) in _peers.indexed)
+          (
+            name: peer.pairing.name,
+            detail: detail(peer.pairing.pin, 'On standby'),
+            icon: _workerIcon(peer.pairing),
+            color: devices.worker(index),
+          ),
+        (
+          name: _workerName,
+          detail: detail(null, 'This device'),
+          icon: _hostIcon,
+          color: devices.host,
+        ),
+      ],
+    );
+  }
+
+  Widget _devicesPage(Placement? automatic, List<_Peer> workers, _Split split) {
+    final theme = Theme.of(context);
+    final devices = DeviceColors.of(context);
+    final layers = split.layers;
+    final shares = _shares(split);
+    final details = [
+      if (_hostBackend case final backend?) _backendLabel(backend),
+      if (_hostMemory > 0)
+        '${formatBytes(deviceBudget(_hostMemory))} for models',
+      if (_technical && _hostGBs > 0)
+        '${_hostGBs.toStringAsFixed(1)} GB/s compute',
+    ];
+    return PageLayout(
+      key: const ValueKey('devices'),
+      title: 'Devices',
+      subtitle: 'Each one holds part of the model, so together they fit more.',
+      action: FilledButton.icon(
+        onPressed: _busy || _peers.length >= 8 ? null : _addWorker,
+        icon: const Icon(Icons.add_rounded, size: 19),
+        label: Text(_pairing ? 'Looking…' : 'Add device'),
+      ),
+      children: [
+        ..._notice(),
+        ..._locked(),
+        Panel(
+          padding: const EdgeInsets.fromLTRB(20, 28, 20, 22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _meshMap(layers, _busy ? null : _addWorker),
+              if (shares.isNotEmpty) ...[
+                const SizedBox(height: 26),
+                LayerStrip(shares: shares, running: _thinking, height: 22),
+                // The map names each device while it has room for labels.
+                if (_peers.length > 2 || split.missing > 0) ...[
+                  const SizedBox(height: 12),
+                  _legend(shares),
+                ],
+              ],
+              const SizedBox(height: 16),
+              Text(
+                split.missing > 0
+                    ? 'There’s no room for ${layerCount(split.missing)}. Add a device or choose a smaller model.'
+                    : _peers.isEmpty
+                    ? 'On another device, open Worker and tap Start worker. Then add it here.'
+                    : _modelInfo == null
+                    ? 'Choose a model to see how it’s shared.'
+                    : shares.length > 1
+                    ? 'Every word of an answer passes through these devices in this order.'
+                    : 'This model runs best on one device, so the others are on standby.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Panel(
+          child: _deviceRow(
+            icon: _hostIcon,
+            name: _workerName,
+            color: devices.host,
+            details: ['This device', ...details],
+          ),
+        ),
+        for (final (index, peer) in _peers.indexed)
+          Padding(
+            key: ObjectKey(peer),
+            padding: const EdgeInsets.only(top: 12),
+            child: _peerPanel(
+              peer,
+              color: devices.worker(index),
+              layers: layers.isEmpty && split.missing == 0
+                  ? null
+                  : layers[peer.pairing.pin] ?? 0,
+              manual: automatic == null,
+              selectedForRun:
+                  _runningLayers != null && _runningLayers!.isNotEmpty
+                  ? (_runningLayers![peer.pairing.pin] ?? 0) > 0
+                  : workers.contains(peer),
+            ),
+          ),
+        if (_technical) ...[
+          const SizedBox(height: 12),
+          Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_peers.length > 1)
+                  Toggle(
+                    title: const Text('Direct worker transfers'),
+                    subtitle: const Text(
+                      'Send intermediate results between adjacent LAN workers when possible.',
+                    ),
+                    value: _forward,
+                    onChanged: _busy
+                        ? null
+                        : (on) => _reconfigure(() => _forward = on),
+                  ),
+                OutlinedButton(
+                  onPressed: _busy ? null : _benchmarkAll,
+                  child: Text(
+                    _measuring ? 'Benchmarking…' : 'Benchmark devices',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const GroupTitle('Without a router'),
+        _networkCard(),
+      ],
+    );
+  }
+
+  Widget _deviceRow({
+    required IconData icon,
+    required String name,
+    required Color color,
+    required List<String> details,
+  }) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Glyph(icon, color: color),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(name, style: theme.textTheme.titleMedium),
+              const SizedBox(height: 1),
+              Text(details.join(' · '), style: theme.textTheme.bodySmall),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _peerPanel(
+    _Peer peer, {
+    required Color color,
+    required int? layers,
+    required bool manual,
+    required bool selectedForRun,
+  }) {
+    final theme = Theme.of(context);
+    final route = peer.selected;
+    final result = peer.results[route];
+    final link = route == null ? null : _linkLabel(peer, route);
+    final status = !peer.active
+        ? 'Paused'
+        : peer.testing
+        ? 'Checking connection…'
+        : route == null
+        ? 'Not connected'
+        : !selectedForRun || layers == 0
+        ? 'On standby'
+        : _thinking
+        ? 'Helping'
+        : 'Ready';
+    return Panel(
+      padding: EdgeInsets.zero,
+      child: ExpansionTile(
+        tilePadding: const EdgeInsets.fromLTRB(20, 10, 18, 10),
+        childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        title: _deviceRow(
+          icon: _workerIcon(peer.pairing),
+          name: peer.pairing.name,
+          color: color,
+          details: [
+            status,
+            if (link != null &&
+                (_technical || link == 'Wi-Fi' || link == 'Ethernet'))
+              link,
+            if (peer.availableMemory > 0)
+              '${formatBytes(deviceBudget(peer.availableMemory))} for models',
+            if (_technical) ...[
+              _backendLabel(peer.pairing.device),
+              if (!peer.testing && result != null)
+                '${result.p95.toStringAsFixed(1)} ms p95',
+            ],
+          ],
+        ),
+        children: [
+          Toggle(
+            title: const Text('Use this device'),
+            value: peer.active,
+            onChanged: _busy
+                ? null
+                : (active) => _reconfigure(() => peer.active = active),
+          ),
+          if (_technical) ...[
+            if (peer.benchmarks[route] case final b?)
+              Text(
+                '${b.transferMBs.toStringAsFixed(1)} MB/s link'
+                '${b.computeGBs > 0 ? ' · ${b.computeGBs.toStringAsFixed(1)} GB/s compute' : ''}',
+              ),
+            for (final route in peer.routes)
+              if (peer.results[route.address] case final result?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '${route.address} · ${route.interface} · ${result.median.toStringAsFixed(1)} ms median · ${result.p95.toStringAsFixed(1)} ms p95',
+                  ),
+                ),
+            if (peer.active && manual) ...[
+              const SizedBox(height: 14),
+              _number(peer.weight, 'Layer weight', decimal: true),
+            ],
+            if (peer.results.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                key: ValueKey((peer.pairing.pin, route)),
+                isExpanded: true,
+                initialValue: route,
+                decoration: const InputDecoration(
+                  labelText: 'Connection route',
+                ),
+                items: [
+                  for (final address in peer.results.keys)
+                    DropdownMenuItem(value: address, child: Text(address)),
+                ],
+                onChanged: _busy || peer.testing
+                    ? null
+                    : (value) => _reconfigure(() => peer.selected = value),
+              ),
+            ],
+          ],
+          if (peer.error case final error?)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _technical
+                    ? error
+                    : 'Couldn’t reach this device. Keep Orchard Mesh open on both devices, then check the connection again.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton(
+                onPressed: _busy || peer.testing
+                    ? null
+                    : () => _testRoutes(peer),
+                child: Text(peer.testing ? 'Checking…' : 'Check connection'),
+              ),
+              if (_technical && !peer.direct)
+                TextButton(
+                  onPressed: _busy || peer.testing
+                      ? null
+                      : () => _addRoute(peer),
+                  child: const Text('Add IP address'),
+                ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: theme.colorScheme.error,
+                ),
+                onPressed: _busy
+                    ? null
+                    : () {
+                        setState(() => _peers.remove(peer));
+                        unawaited(
+                          _unload().then((_) => DirectWifi.close(peer.pairing)),
+                        );
+                        peer.weight.dispose();
+                      },
+                child: const Text('Remove device'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _networkCard() {
+    final theme = Theme.of(context);
+    final network = _network;
+    Widget credential(String label, String value) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: theme.textTheme.bodySmall),
+        const SizedBox(height: 2),
+        SelectableText(value, style: theme.textTheme.titleLarge),
+      ],
+    );
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Glyph(Icons.wifi_tethering_rounded),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      network?.name ?? 'Direct network',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      _worker != null && network == null
+                          ? 'Stop the worker to change how this device connects.'
+                          : _networking
+                          ? 'Setting up the network…'
+                          : network == null
+                          ? DirectNetwork.canCreate
+                                ? 'Create a private Wi-Fi network here, then join it on your other devices.'
+                                : 'Create a network on an Android or Windows device, then join it here.'
+                          : network.isHub
+                          ? 'Join this network on your other devices, then add them as usual.'
+                          : 'Joined. Add devices as usual.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (network?.password case final password?) ...[
+            const SizedBox(height: 16),
+            Tray(
+              child: Wrap(
+                spacing: 36,
+                runSpacing: 12,
+                children: [
+                  credential('Network name', network!.name),
+                  credential('Password', password),
+                ],
+              ),
+            ),
+          ],
+          if (_worker == null || network != null) ...[
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (network != null)
+                  OutlinedButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _changeNetwork(() async {
+                            await DirectNetwork.leave(network);
+                            return null;
+                          }),
+                    child: Text(network.isHub ? 'Close network' : 'Leave'),
+                  )
+                else ...[
+                  if (DirectNetwork.canCreate)
+                    OutlinedButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _changeNetwork(DirectNetwork.create),
+                      child: const Text('Create network'),
+                    ),
+                  if (DirectNetwork.canJoin)
+                    OutlinedButton(
+                      onPressed: _busy ? null : _joinNetwork,
+                      child: const Text('Join network'),
+                    ),
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _changeNetwork(DirectNetwork.detect),
+                    child: const Text('Find joined network'),
+                  ),
+                ],
+              ],
+            ),
+          ],
+          if (DirectWifi.supported && network == null && _worker == null) ...[
+            const Divider(height: 28),
+            Toggle(
+              title: Text(DirectWifi.label),
+              subtitle: Text(DirectWifi.help),
+              value: _direct,
+              onChanged: _busy ? null : (on) => setState(() => _direct = on),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // Worker
+
+  Widget _workerPage() => PageLayout(
+    key: const ValueKey('worker'),
+    title: 'Worker',
+    subtitle: 'Lend this device’s memory and processor to another device.',
+    children: [
+      ..._notice(),
+      WorkerView(
+        name: _workerName,
+        worker: _worker,
+        memory: _workerMemory,
+        changing: _changingWorker,
+        technical: _technical,
+        onRename: _renameWorker,
+        onToggle: _worker == null && _busy ? null : _toggleWorker,
+        onCopy: (code) => _copy(code, 'Pairing number copied'),
+      ),
+      const GroupTitle('Without a router'),
+      _networkCard(),
+    ],
+  );
+
+  // Settings
+
+  Widget _settingsPage(Placement? plan) {
+    final theme = Theme.of(context);
+    return PageLayout(
+      key: const ValueKey('settings'),
+      title: 'Settings',
+      children: [
+        ..._notice(),
+        ..._locked(),
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Answers', style: theme.textTheme.titleLarge),
+              const SizedBox(height: 4),
+              Text(
+                'A token is about three quarters of a word. Context covers your message and the answer together, and more of it uses more memory.',
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 22),
+              Wrap(
+                spacing: 14,
+                runSpacing: 18,
+                children: [
+                  _number(_limit, 'Output tokens'),
+                  _number(_context, 'Context tokens'),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Toggle(
+                title: const Text('Raw prompt'),
+                subtitle: const Text('Skip the model’s chat template.'),
+                value: _raw,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() => _raw = value),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Sharing', style: theme.textTheme.titleLarge),
+              const SizedBox(height: 4),
+              Toggle(
+                title: const Text('Automatic placement'),
+                subtitle: Text(
+                  _model != null && !_readingModel && plan == null
+                      ? 'A memory estimate is unavailable for this setup.'
+                      : 'Share the model by each device’s memory, speed and connection.',
+                ),
+                value: _autoPlacement && (plan != null || _model == null),
+                onChanged: _busy || (plan == null && _model != null)
+                    ? null
+                    : (value) => _reconfigure(() => _autoPlacement = value),
+              ),
+              if (_peers.isNotEmpty &&
+                  _model != null &&
+                  !_readingModel &&
+                  (!_autoPlacement || plan == null)) ...[
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 18,
+                  children: [
+                    _number(_hostWeight, 'This device', decimal: true),
+                    for (final peer in _peers)
+                      if (peer.active)
+                        _number(peer.weight, peer.pairing.name, decimal: true),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'A device with twice the number gets about twice the layers.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('This app', style: theme.textTheme.titleLarge),
+              const SizedBox(height: 4),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Device name'),
+                subtitle: Text(_workerName),
+                trailing: TextButton(
+                  onPressed: _changingWorker || (_worker?.busy.value ?? false)
+                      ? null
+                      : _renameWorker,
+                  child: const Text('Change'),
+                ),
+              ),
+              Toggle(
+                title: const Text('Technical details'),
+                subtitle: const Text(
+                  'Show connection routes, latency and run statistics.',
+                ),
+                value: _technical,
+                onChanged: (on) => setState(() => _technical = on),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _number(
+    TextEditingController controller,
+    String label, {
+    bool decimal = false,
+  }) => SizedBox(
+    width: 160,
+    child: TextField(
+      controller: controller,
+      onChanged: (_) {
+        setState(() {});
+        if (controller != _limit) unawaited(_unload());
+      },
+      enabled: !_busy || _releasing,
+      onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+      keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+      decoration: InputDecoration(labelText: label),
+    ),
   );
 
   String get _displayStage {
     final stage = _stage ?? 'Starting…';
     if (_technical) return stage;
     if (stage.startsWith('Loading model weights')) {
+      if (stage.endsWith('100%')) return 'Almost ready…';
       return stage.replaceFirst('Loading model weights', 'Loading model');
     }
     return switch (stage) {
@@ -2146,6 +2615,7 @@ class _ClusterScreenState extends State<ClusterScreen>
       'Processing prompt' => 'Reading your message…',
       'Generating' => 'Writing an answer…',
       'Complete' => 'Done',
+      'Length limit' => 'Stopped at the length limit. Raise it in Settings.',
       'Run failed' => 'Couldn’t finish',
       _ => stage,
     };
@@ -2154,10 +2624,10 @@ class _ClusterScreenState extends State<ClusterScreen>
   String _displayError(String error) {
     if (_technical) return error;
     if (error.contains('unsupported chat template')) {
-      return 'This model needs a custom message format. Try another model or see Raw prompt in Technical details.';
+      return 'This model needs a custom message format. Try another model or turn on Raw prompt in Settings.';
     }
     if (error.contains('exceed') && error.contains('context')) {
-      return 'Your message is too long for this model. Try a shorter message.';
+      return 'Your message is too long for this model. Try a shorter message or fewer output tokens in Settings.';
     }
     if (error.startsWith('SocketException') ||
         error.startsWith('HandshakeException') ||
@@ -2203,13 +2673,14 @@ String _backendLabel(String device) =>
 IconData _workerIcon(Pairing pairing) {
   final name = pairing.name.trim().toLowerCase();
   return switch (pairing.platform) {
-    'android' when name.startsWith('pixel tablet') => Icons.tablet_android,
-    'android' when name.startsWith('pixel ') => Icons.phone_android,
-    'android' => Icons.android,
-    'ios' when name.startsWith('ipad') => Icons.tablet_mac,
-    'ios' when name.startsWith('iphone') => Icons.phone_iphone,
-    'macos' || 'windows' || 'linux' => Icons.computer_outlined,
-    _ => Icons.devices_outlined,
+    'android' when name.startsWith('pixel tablet') =>
+      Icons.tablet_android_rounded,
+    'android' when name.contains('tab') => Icons.tablet_android_rounded,
+    'android' => Icons.phone_android_rounded,
+    'ios' when name.startsWith('ipad') => Icons.tablet_mac_rounded,
+    'ios' when name.startsWith('iphone') => Icons.phone_iphone_rounded,
+    'macos' || 'windows' || 'linux' => Icons.laptop_mac_rounded,
+    _ => Icons.devices_rounded,
   };
 }
 

@@ -1,33 +1,35 @@
 # Orchard Mesh
 
-Run a single GGUF across your own devices. The app has the same two roles on macOS, Windows, Android and iOS. The **Host** opens the model, distributes its layers, processes prompts and streams output. A **Worker** supplies CPU or GPU compute for the layers assigned to it. One host can choose up to eight workers. With zero workers, inference stays on the host.
+Run a single GGUF across your own devices. Any device can take either role on macOS, Windows, Android and iOS. The **Host** opens the model, distributes its layers, processes prompts and streams output. A **Worker** supplies CPU or GPU compute for the layers assigned to it. One host can choose up to eight workers. With zero workers, inference stays on the host.
 
 ## Use it
 
 1. Open Orchard Mesh on each device. Arrange for them to reach one another over Wi-Fi, Ethernet or a USB link that exposes an IP interface. Keep the app in the foreground on phones and tablets.
 2. On each helping device, select **Worker → Start worker**. Each start creates a fresh six-digit pairing number.
-3. On the host, select **Add device** and enter the number. Both devices need Orchard Mesh 0.1.1 or later and a local network that permits Bonjour discovery. Adding devices is optional when the model fits on the host.
-4. Use **Open file** to open a GGUF you already have, or open **Model library** to download and select a curated Qwen model. The library shows transfer progress, retains partial files for resume, and verifies SHA-256 before making a model available.
-5. Type a message and select **Run model**. The app assigns work automatically when it can estimate device memory.
-6. Use **Stop run** on the host to end inference. When the worker returns to **Ready to connect**, you can stop it or use the same pairing again.
+3. On the host, open **Devices**, select **Add device** and enter the number. Both devices need Orchard Mesh 0.1.1 or later and a local network that permits Bonjour discovery. Adding devices is optional when the model fits on the host.
+4. On the host, open **Models**. Use **Open file** to open a GGUF you already have, or download a curated Qwen model and choose **Use model**. The library shows transfer progress, retains partial files for resume, and verifies SHA-256 before making a model available.
+5. Open **Chat**, type a message and send it. The app assigns work automatically when it can estimate device memory.
+6. Use the stop button to end an answer. When the worker returns to **Ready to connect**, you can stop it or use the same pairing again.
 
 The app opens a local file, so allow time for the mobile file picker to make a cloud-backed file available. Model downloads start from the library when you tap Download. Active transfers need the app process to stay running. First-token time includes connection, model loading and prompt processing. Output is streamed and the decode rate excludes the wait for the first token.
 
-## Host dashboard
+## Host
 
-**Devices** shows the host, paired devices, and whether each device is ready, on standby, paused, or helping. Expand a device to change its participation, check the connection, or remove it. The Run or Stop action stays visible while scrolling.
+**Devices** shows a map of the host and paired devices in the order each token passes through them, and whether each one is ready, on standby, paused, or helping. Expand a device to change its participation, check the connection, or remove it.
 
-The strip above the conversation shows which device holds each layer. Turn on **Technical details** (the sliders button) to see selected routes and measured p95 latency, and run metrics. Expand a device to see its compute budget and pick a route or add an IP address. Open **Model settings** to change context, output size, or automatic placement. Use **Raw prompt** for base models or unsupported chat templates. Changing the display mode leaves the current model and run settings in place.
+When a model is shared, the strip above the conversation shows which device holds each layer. You can open the other pages while an answer is being written, but settings that affect it stay locked until it finishes.
 
-## Worker dashboard
+**Settings** holds the output and context sizes, **Raw prompt** for base models or unsupported chat templates, and **Automatic placement**. Turn that off to set each device's share yourself. Turn on **Technical details** there to see measured p95 latency, routes and run metrics, and to pick a route or add an IP address under **Devices**.
 
-The worker starts with the detected device name. Use **Edit worker name** to save an alias for future pairings. The six-digit number appears while waiting for a host. With **Technical details** turned on, connected workers show the run phase, model, layer assignment, bytes received and current receive rate. **Connection details** shows the selected link and measured latency where available. Both devices need version 0.3.0 or later for the full session details.
+## Worker
+
+A device is either a host or a worker at any moment. Starting the worker frees a loaded model first. The worker starts with the detected device name. Use **Edit device name** to save an alias for future pairings. The six-digit number appears while waiting for a host. With **Technical details** turned on, connected workers show the run phase, model, layer assignment, bytes received and current receive rate. **Connection details** shows the selected link and measured latency where available. Both devices need version 0.3.0 or later for the full session details.
 
 The progress bar compares measured bytes received during loading with the assigned model weight size. A cached tensor can reduce the amount transferred. Local forwarding appears as **Forwarded link** because the loopback route can be backed by USB or another tunnel.
 
 ## Wi-Fi and cable
 
-- **Direct network** links Android, Windows and Mac without a router. On one Android or Windows device choose **Create network**, then choose **Join network** on the others and enter the name and password shown. Add devices as usual. macOS can join but not create one, because it has no public Wi-Fi Direct API. iPhone and iPad join from Settings, then choose **Already joined**. A joined device leaves its usual Wi-Fi, so download models first. On Windows workers, allow Orchard Mesh through Windows Firewall for private and public networks.
+- **Direct network** links Android, Windows and Mac without a router. On one Android or Windows device choose **Create network**, then choose **Join network** on the others and enter the name and password shown. Add devices as usual. macOS can join but not create one, because it has no public Wi-Fi Direct API. iPhone and iPad join from Settings, then choose **Find joined network**. A joined device leaves its usual Wi-Fi, so download models first. On Windows workers, allow Orchard Mesh through Windows Firewall for private and public networks.
 - **Wi-Fi** works over a shared reachable IPv4 LAN. Grant Local Network access if prompted on Apple platforms. A guest SSID with client isolation can block peer connections. [Apple Local Network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 - **Ethernet and USB** use the same TCP transport whenever the operating systems expose a reachable IPv4 route. Examples include Ethernet, USB Ethernet adapters and supported USB tethering. A charge-only connection provides no route. Apple supports iPhone USB Personal Hotspot on Mac and Windows. Android's USB tethering documentation excludes macOS. Orchard also documented a Mac-to-iPhone/iPad USB link with a reachable CoreDevice address. Use **Check connection** to confirm the route on your hardware. [Apple USB Personal Hotspot](https://support.apple.com/en-ca/111785) · [Android USB tethering](https://support.google.com/android/answer/9059108) · [Orchard's USB benchmark](https://github.com/orailnoor/orchard#benchmarks)
 - To compare latency, turn on **Technical details** and keep the model, prompt, context, output limit and layer weights fixed. Select one route and run the prompt, then repeat on the other route. Compare p95 under **Devices** and tokens/s below the answer. Also run once with the workers disabled if the GGUF fits locally. The app measures small authenticated TCP round trips. Tensor transfers, device wake-up, and compute also affect inference.
